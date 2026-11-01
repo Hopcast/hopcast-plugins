@@ -30,8 +30,10 @@ Rules the integration must respect:
 4. Move received files out of the SDK inbox: it is a cache.
    - iOS: `<Application Support>/hopcast_inbox/…`
    - Android: `filesDir/hopcast_inbox/…`
-5. For large or many-recipient sends, send to one peer, wait for `bulkFinished`,
-   then send to the next.
+5. For large or many-recipient sends, send to one peer, wait for the end of
+   that send (`trySendFiles`: the recipient's terminal state `finished` /
+   `cancelled` / `failed`, Flutter `stateChanged`; legacy `sendFiles`:
+   `bulkFinished`), then send to the next.
 6. Before a large send, check Wi-Fi (`isWifiEnabled()` on Android) and ask the
    user to turn it on if it is off. On Android, a phone with its **mobile
    hotspot** on cannot use Wi-Fi Direct (much slower fallback): ask the user to
@@ -42,7 +44,15 @@ Rules the integration must respect:
    4G). Connect once, keep the link (`setAutoDisconnectAfterTransfer(false)`
    natively, `build(autoDisconnectAfterTransfer: false)` in Flutter), send each
    file over the open link or batch files in one `sendFiles`, and disconnect
-   when the session ends. iOS keeps its session open anyway.
+   when the session ends. iOS keeps its session open anyway (Android `BLE*`
+   transports keep their Bluetooth links too).
+8. **Send with `trySendFiles` (0.6.0) and handle every refusal.** A refusal
+   creates nothing and emits no event. `tooLargeForBluetooth` (typically
+   iPhone ↔ Android, above 256 KiB) is an app decision: compress under
+   `peerInfo(...).maxFileBytes`, send a thumbnail, or tell the user
+   (`transports.md`).
+9. A recipient that rejects ends in `failed` + `invitationRejected` (not
+   `cancelled`); `cancelled` now only means `cancelTransfer` was called.
 
 ---
 
@@ -131,8 +141,12 @@ Platform setup: `platforms/flutter.md`.
 
 Use `examples/ios/HopcastManager.swift` with `mode: .offlineOnly`.
 
-**Natively, you must connect before you send.** The Flutter plugin does this for
-you. In native code it is two steps:
+**On `.networkAndBluetooth` / `.bluetooth` (the 0.6.0 default with the
+Bluetooth key), neighbours are linked automatically** (the 0.6.0 integration
+guide simply calls `inviteNeighbors` on every `onNeighborsChanged`) and
+`trySendFiles` can be called directly. **On `.network` / `.multipeer` / `.both`,
+you must connect before you send.** The Flutter plugin does this for you
+(`trySendFiles` invites first). In native code it is two steps:
 
 ```swift
 // 1. Connect: the peer gets onIncomingConnectionRequest (unless it auto-accepts connections)
@@ -143,7 +157,9 @@ HopcastSDK.sendFiles(endpointIds: [peer.endpointId], files: [fileURL])
 ```
 
 `sendFiles` returns `nil` when the recipient is not connected yet, the file
-cannot be read, or the device is not provisioned. The example queues files until
+cannot be read, the device is not provisioned, or the files exceed the
+Bluetooth cap with no shared Wi-Fi; `trySendFiles` returns the same cases as a
+typed `.refused(reason)` (`platforms/ios.md`). The example queues files until
 the connection is `.established`, then sends them.
 
 Builder for offline-only:
@@ -176,9 +192,11 @@ Use `examples/android/HopcastManager.kt` with `Mode.OFFLINE_ONLY`.
 It is the same two-step flow as on iOS. First connect with
 `HopcastSDK.inviteNeighbors(listOf(endpointId))`. Then, on
 `onConnectionStateChanged(CONNECTION_ESTABLISHED, peer)`, call
-`HopcastSDK.sendFiles(listOf(endpointId), files)`. (Calling `sendFiles` for a
-peer that is not connected yet also works on Android: the SDK queues a bulk send
-and connects itself.)
+`HopcastSDK.sendFiles(listOf(endpointId), files)` (or `trySendFiles`, typed,
+`platforms/android.md`). (On `NEARBY`, calling `sendFiles` for a peer that is
+not connected yet also works: the SDK queues a bulk send and connects itself.
+On `BLE*` transports Bluetooth links are automatic; an unconnected recipient is
+refused with `NO_CONNECTED_RECIPIENT`.)
 
 Builder for offline-only:
 
@@ -204,6 +222,7 @@ Android-only helpers:
 - `HopcastSDK.connectedPeers`, `activeTransfers` and
   `isTransferInProgress(endpointId)` (0.5.2+) tell what is connected and
   running.
-- `TransferEvent.BulkSendFinished` gives the result for each recipient.
+- `TransferEvent.BulkSendFinished` gives the result for each recipient
+  (`NEARBY` only).
 
 Platform setup: `platforms/android.md`.

@@ -16,6 +16,11 @@ device without any user interaction. Transfers are always auto-accepted.
   `<getApplicationSupportDirectory()>/hopcast_inbox` (`path_provider`).
 - **Both devices** need online mode enabled, the app in the foreground (unless
   push wake-ups are wired), and to be within D2D range.
+- **0.6.0**: the online API is unchanged. The D2D legs use the offline
+  transport chosen at build time (`transports.md`). Online delivery between an
+  iPhone and an Android phone is not documented: do not promise it, ask
+  Hopcast. Contents above the Bluetooth cap need a peer-to-peer Wi-Fi link
+  (same platform).
 
 ## Sequence
 

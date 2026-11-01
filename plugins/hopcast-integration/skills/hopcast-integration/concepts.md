@@ -1,8 +1,10 @@
 # Hopcast — core concepts (all platforms)
 
 Hopcast lets nearby phones exchange files **device to device (D2D)**, the way
-AirDrop does. Discovery runs over Bluetooth and the file bytes travel over
-Wi-Fi. The proprietary core ships as **hardened binaries**: the host app only
+AirDrop does. Since 0.6.0, Bluetooth LE carries discovery, messages and small
+files (also between an iPhone and an Android phone) and peer-to-peer Wi-Fi
+carries large files between phones of the same platform (`transports.md`). The
+proprietary core ships as **hardened binaries**: the host app only
 sees a thin, typed API.
 
 ## The three modes
@@ -59,17 +61,31 @@ until the app accepts it. Build the trust policy (allow list, block list, ask
 the user) on top of that.
 
 ### Transport facts
-- **No cross-platform interop.** iOS works with iOS, Android with Android, never
-  iOS with Android (the transports differ). Mention this in the UX if users are
-  mixed.
-- **Wi-Fi must be on** for speed. With Wi-Fi off, transfers fall back to
-  Bluetooth, about 100× slower.
-- **One D2D link at a time** per device. Serialize large or many-recipient
-  sends. For repeated sends to the **same** peer, keep the link open instead of
-  reconnecting each time (Android: a new connection costs 13–16 s of Wi-Fi
-  upgrade across networks); see the platform guides.
+- **iPhone ↔ Android works over Bluetooth LE only**, when both phones run a
+  Bluetooth transport (iOS `.networkAndBluetooth`, the default with the
+  Bluetooth usage key; Android `BLE_WIFI_DIRECT`, opt in: the Android default
+  stays `NEARBY`, which never sees iPhones). Across platforms, files are capped
+  at **256 KiB per send** by default and larger ones are **refused**
+  (`tooLargeForBluetooth`): the app compresses or gives up.
+- **The SDK proposes, the app decides**: it reports capabilities
+  (`peerInfo`, `maxFileBytes`) and typed outcomes; compression, waiting for
+  Wi-Fi, cancelling stale copies are app policy.
+- **Wi-Fi must be on** for speed. Over Bluetooth, 256 KiB take 7–20 s.
+- iOS 0.6.0 no longer uses MultipeerConnectivity by default, so it does not see
+  0.4.1 iPhones unless the transport is pinned to `.both` / `.multipeer`.
+- **Background**: Bluetooth transports keep working in the background (iOS:
+  `UIBackgroundModes` + build in `didFinishLaunching`, relaunched by
+  CoreBluetooth after a system termination, not after a user force-quit;
+  Android: a `connectedDevice` foreground service). Wi-Fi-only transports run
+  in the foreground. Matrix: `transports.md`.
+- **Security**: the Bluetooth link is not encrypted and Wi-Fi Direct / Aware has
+  no TLS (protocol v1). Encrypt private content end to end in the app.
+- Android `NEARBY`: **one D2D link at a time** per device. Serialize large or
+  many-recipient sends. For repeated sends to the **same** peer, keep the link
+  open instead of reconnecting each time (a new connection costs 13–16 s of
+  Wi-Fi upgrade across networks); see the platform guides. Bluetooth
+  transports hold up to 8 Bluetooth links.
 - Android: a phone with its **mobile hotspot** on cannot use Wi-Fi Direct;
   transfers fall back to a much slower path. Ask users to turn it off.
-- Discovery runs **in the foreground**.
 - Testing needs **two real devices**. Simulators and emulators build and link,
   but cannot discover peers.

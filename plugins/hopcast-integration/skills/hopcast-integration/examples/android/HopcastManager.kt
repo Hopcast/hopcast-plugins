@@ -1,5 +1,8 @@
 // Reference integration of the Hopcast Android SDK (native) — all three modes.
-// Targets fr.hopcast:sdk-hopcast-android 0.5.2 (no app-side R8 rule needed).
+// Written against fr.hopcast:sdk-hopcast-android 0.5.2 (compile-checked), whose
+// API 0.6.0 keeps unchanged; default transport NEARBY. For 0.6.0 also apply
+// platforms/android.md: setOfflineTransport(BLE_WIFI_DIRECT) to reach iPhones,
+// trySendFiles with refusal handling, connectedDevice foreground service.
 //
 // Copy into the host app (adapt the package) and the marked spots. One class
 // owns the SDK: build, provisioning, listeners, offline (manual) flow and

@@ -1,14 +1,16 @@
 # Flutter — `hopcast_flutter` setup
 
-`hopcast_flutter` 0.4.1 supports the **offline, online and hybrid** modes on
-both Android and iOS, through one Dart API.
+`hopcast_flutter` 0.6.0 supports the **offline, online and hybrid** modes on
+both Android and iOS, through one Dart API, and iPhone ↔ Android over
+Bluetooth LE. Transports, background and limits: `transports.md`.
 
 Support matrix:
 
 | | Android | iOS |
 |---|---|---|
 | Min version | API 21 (Android 5.0) | **iOS 15.0** (plugin podspec and app) |
-| Native core | AAR `fr.hopcast:sdk-hopcast-android:0.5.2`, embedded in the plugin | `HopcastSDKKit.xcframework`, embedded in the plugin |
+| Native core | AAR `fr.hopcast:sdk-hopcast-android:0.6.0`, resolved from the Hopcast Maven repo (injected by the plugin) | `HopcastKit.xcframework` 0.6.0, vendored by the plugin |
+| Bluetooth transports | API 26+ | `NSBluetoothAlwaysUsageDescription` |
 | Registration | automatic (plugin loader) | automatic (plugin loader) |
 
 Package constraints: Dart SDK `>=2.17.0 <4.0.0`, Flutter `>=3.0.0`.
@@ -26,11 +28,11 @@ dependencies:
   hopcast_flutter:
     git:
       url: https://github.com/Hopcast/hopcast-sdk-flutter
-      ref: 0.4.1
+      ref: 0.6.0
 ```
 
-Then `flutter pub get`. The plugin embeds both native SDKs: do **not** add the
-Android Maven repository or dependency, nor the iOS Swift package. No wiring is
+Then `flutter pub get`. The plugin brings both native SDKs: do **not** add the
+Android dependency, nor the iOS Swift package (repository caveat: step 3). No wiring is
 needed in `MainActivity` / `AppDelegate`: the plugin registers itself.
 
 ## Step 2 — Choose a `serviceId`
@@ -98,14 +100,16 @@ dependencies { coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4' 
   are merged into the app automatically. **Do not add `<uses-permission>`
   entries.** They still have to be requested at runtime: call
   `requestPermissions()` from Dart.
-- **`settings.gradle(.kts)`** must not force
-  `RepositoriesMode.FAIL_ON_PROJECT_REPOS`: the plugin's Gradle script adds its
-  embedded Maven repo to every project (`rootProject.allprojects { repositories
-  { … } }`), which that mode rejects. Flutter's default template does not force
-  it.
-- **Release builds (R8)**: no Hopcast rule is needed. The embedded AAR (SDK
-  0.5.2) ships complete consumer rules (full mode included) and a
-  reflection-free D2D protocol, so debug and release builds interoperate.
+- **Maven repository**: the plugin's Gradle script injects
+  `https://raw.githubusercontent.com/Hopcast/hopcast-sdk-android/main/maven`
+  (group `fr.hopcast`) into every project. If `settings.gradle(.kts)` forces
+  `RepositoriesMode.FAIL_ON_PROJECT_REPOS`, declare that repository in
+  `dependencyResolutionManagement` yourself (Flutter's default template does
+  not force it). Network-restricted CI must allow the URL. Never set
+  `HOPCAST_MAVEN_LOCAL=1` / `hopcastMavenLocal=true` (Hopcast RC testing only).
+- **Release builds (R8)**: no Hopcast rule is needed. The AAR ships complete
+  consumer rules (full mode included) and a reflection-free D2D protocol, so
+  debug and release builds interoperate.
   Remove any Hopcast-specific rule or manual `io.netty:netty-codec-http`
   dependency added as a workaround for plugin 0.4.0.
 - **Online / hybrid push**: the native SDK declares `firebase-messaging` as
@@ -113,6 +117,15 @@ dependencies { coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4' 
   usual FlutterFire setup), which brings it. See `modes/online.md`.
 - **Never strip, shrink or repackage the AAR.** It is already hardened, and
   re-processing it breaks the SDK or slows down transfers badly.
+- **Bluetooth transport and background (0.6.0)**: to reach iPhones build every
+  Android phone with `offlineTransport: HopcastOfflineTransport.bluetoothAndWifi`
+  (API 26+, else Nearby fallback: check `offlineTransport()`). By default the
+  plugin stops sharing in the background; to keep Bluetooth links pass
+  `keepSharingInBackground: true` **and** run a `connectedDevice` foreground
+  service (the SDK's `HopcastService` declared in `AndroidManifest.xml`, or the
+  app's own), started from a visible activity after the permissions; declare
+  it in the Play Console (targetSdk 34+). Details: `platforms/android.md`,
+  "Foreground service".
 
 ## Step 4 — iOS host configuration
 
@@ -128,7 +141,8 @@ requires iOS 15.0 (Xcode 27 rejects lower targets). Then run
 `cd ios && pod install`.
 
 `ios/Runner/Info.plist`: replace `acmeshare` with the `serviceId` from step 2.
-The two Bonjour entries must use **exactly** the same value.
+The Bonjour entries must use **exactly** the same value (`_udp` is only needed
+for `iosMultipeer` / `iosNetworkAndMultipeer`).
 
 ```xml
 <key>NSLocalNetworkUsageDescription</key>
@@ -139,14 +153,25 @@ The two Bonjour entries must use **exactly** the same value.
     <string>_acmeshare._udp</string>
 </array>
 <key>NSBluetoothAlwaysUsageDescription</key>
-<string>Used to discover nearby devices for file sharing.</string>
+<string>Used to exchange messages and files with nearby phones, without a network.</string>
+<key>UIBackgroundModes</key>
+<array>
+    <string>bluetooth-central</string>
+    <string>bluetooth-peripheral</string>
+</array>
 ```
+
+With `NSBluetoothAlwaysUsageDescription` the iOS default transport is
+Bluetooth + Network.framework; without it, Wi-Fi only (iPhone ↔ iPhone).
+Mixed rollout with 0.4.x iPhones (MultipeerConnectivity): pass
+`offlineTransport: HopcastOfflineTransport.iosNetworkAndMultipeer` until every
+phone runs 0.6.0.
 
 If `NSBonjourServices` does not match the `serviceId`, iOS **silently** blocks
 discovery: no error and no permission prompt.
 
-The XCFramework is vendored by the plugin's podspec, so there is nothing more to
-declare.
+The `HopcastKit.xcframework` is vendored by the plugin's podspec, so there is
+nothing more to declare.
 
 ## Step 5 — Inject the `sdkKey` without committing it
 
@@ -177,6 +202,39 @@ needed) → subscribe to streams → `startSharing()` / `enableOnlineMode()`**.
   `build()` ran, call `release()` then `build()` again once, right after the
   first successful `provision`. The reference service does this. It is harmless
   on Android.
+- **iOS background relaunch caveat.** HopcastKit wants to be built in
+  `didFinishLaunching` on every launch, also when iOS relaunches the app in the
+  background for a Bluetooth event. In Flutter the SDK is built from Dart, after
+  the engine started, so the event that relaunched the app may be handled late
+  or lost. Call `build()` (and attach the streams) **as early as possible in
+  `main()`**, before `runApp` work that waits on the UI, when the device is
+  already provisioned. A native early-build hook is planned for a 0.6.x
+  release; do not write one through a custom platform channel.
+
+**0.6.0 build options and typed send:**
+
+```dart
+await HopcastFlutter.instance.build(
+  deviceId: deviceName,
+  serviceId: 'acmeshare',
+  offlineTransport: HopcastOfflineTransport.bluetoothAndWifi, // null = native defaults
+  bluetoothMaxFileBytes: kHopcastDefaultBluetoothMaxFileBytes, // 0…2 MiB; ArgumentError out of range
+  backgroundWifiUpgrade: true,       // iOS only
+  keepSharingInBackground: false,    // Android only; true needs a connectedDevice foreground service
+);
+
+final r = await HopcastFlutter.instance.trySendFiles(
+  endpointIds: [peer.neighbor.endpointId],   // resolved fresh from the `peers` stream
+  filePaths: [path],
+);
+if (r.refusalReason == HopcastSendRefusalReason.tooLargeForBluetooth) {
+  final cap = peer.info?.maxFileBytes ?? kHopcastDefaultBluetoothMaxFileBytes;
+  // App decision: recompress under `cap`, send a thumbnail, or tell the user.
+} else if (r.isStarted) {
+  // Outcome per recipient: transferEvents `stateChanged` (finished / cancelled /
+  // failed) + `transferFailed.errorReason`. Cancel: cancelTransfer(r.transferId!).
+}
+```
 
 ## Flutter API at a glance
 
@@ -187,7 +245,7 @@ Everything goes through the singleton `HopcastFlutter.instance`
 |---|---|
 | `Future<bool> requestPermissions()` | Android runtime permissions. Always returns `true` on iOS: the system shows the Local Network prompt on the first discovery. |
 | `Future<List<String>> getRequiredPermissions()` | Exact permission list for this API level. Empty on iOS. |
-| `Future<void> build({required String deviceId, String serviceId = 'hopcast', HopcastMode mode = HopcastMode.offlineOnly, HopcastOnlineConfig? onlineConfig, bool autoDisconnectAfterTransfer = true})` | Idempotent: one native instance per process until `release()` (later calls ignore their arguments). Always pass `serviceId`. Online / hybrid: pass `onlineConfig: const HopcastOnlineConfig()`. `autoDisconnectAfterTransfer` is **Android only** (ignored on iOS): pass `false` when the app sends repeatedly to the same peer (see below). |
+| `Future<void> build({required String deviceId, String serviceId = 'hopcast', HopcastMode mode = HopcastMode.offlineOnly, HopcastOnlineConfig? onlineConfig, bool autoDisconnectAfterTransfer = true, HopcastOfflineTransport? offlineTransport, int? bluetoothMaxFileBytes, bool? backgroundWifiUpgrade, bool keepSharingInBackground = false})` | 0.6.0 options: see above. Idempotent: one native instance per process until `release()` (later calls ignore their arguments). Always pass `serviceId`. Online / hybrid: pass `onlineConfig: const HopcastOnlineConfig()`. `autoDisconnectAfterTransfer` is **Android only** (ignored on iOS): pass `false` when the app sends repeatedly to the same peer (see below). |
 | `Future<void> provision({required String sdkKey, required String userId})` | One-time online enrollment, called after `build`. Idempotent: succeeds without network, ignoring its arguments, while an identity is stored. Throws `HopcastIdentityException` (a `PlatformException`, code `PROVISION_FAILED` or `NOT_BUILT`), or `PlatformException` `BAD_ARGS`. |
 | `Future<bool> isProvisioned()` | `false` means the SDK is **inert** and every D2D call is a silent no-op. |
 | `Future<void> clearIdentity()` | Removes the stored identity. Call it, then `provision(...)` again, to switch user or rotate the key. |
@@ -201,7 +259,12 @@ Everything goes through the singleton `HopcastFlutter.instance`
 | `Future<void> cancelNeed(String needId)` | Online: drop a need. |
 | `Future<void> handleFcmMessage(Map<String, dynamic> data)` / `handleFcmToken(String token)` | Forward FCM data messages and tokens (from `firebase_messaging`). |
 | `Future<bool> isWifiEnabled()` | Always returns `true` on iOS. |
-| `Future<String?> sendFiles({required List<String> endpointIds, required List<String> filePaths, String? metadata})` | Returns a bulk id, or `null` if there is no readable file or no recipient. |
+| `Future<HopcastSendFilesResult> trySendFiles({required List<String> endpointIds, required List<String> filePaths, String? metadata, bool? disconnectAfterTransfer})` | **0.6.0, preferred.** `isStarted` + `transferId`, or `isRefused` + `refusalReason` (`notReady`, `sourceUnreadable`, `noConnectedRecipient`, `tooLargeForBluetooth`, `unknown`). A refusal creates nothing and emits no event. Not-yet-connected recipients are invited first (bounded wait, ~25 s on Wi-Fi-only iOS transports). |
+| `Future<String?> sendFiles({required List<String> endpointIds, required List<String> filePaths, String? metadata})` | **Deprecated in 0.6.0.** Returns a bulk id, or `null` on any refusal. Still emits `bulkStarted` / `bulkFinished`. |
+| `Future<void> cancelTransfer(String transferId)` | 0.6.0. Any state, all recipients, either side; then only `stateChanged(cancelled)` per recipient. Accepts a legacy bulk id. |
+| `Future<HopcastPeerInfo?> peerInfo(String endpointId)` / `Future<List<HopcastNeighbor>> connectedPeers()` / `Future<void> inviteNeighbors(List<String> endpointIds)` | 0.6.0. Capabilities now (`null` on transports that don't report them), established links, explicit connection request. |
+| `Future<bool> sendBytes({required List<String> endpointIds, required Uint8List bytes})` | 0.6.0. ≤ 24 000 bytes (`kHopcastMaxAppBytes`) to connected peers; received on `appBytes`. |
+| `Future<HopcastOfflineTransport?> offlineTransport()` | 0.6.0. Transport in use after native defaults / fallbacks. |
 | `Future<void> acceptTransfer(String transferId)` / `rejectTransfer(String transferId)` | Answer an `invitation` event. |
 | `Future<void> release()` | Frees the native resources. Call `build` again to reuse the SDK. |
 
@@ -211,6 +274,9 @@ Everything goes through the singleton `HopcastFlutter.instance`
 | `Stream<HopcastTransferEvent> transferEvents` | Typed transfer lifecycle events. **Not buffered**: subscribe before `startSharing()`. |
 | `Stream<Map> transfers` | The raw maps behind `transferEvents`. |
 | `Stream<HopcastOnlineEvent> onlineEvents` | Online events: `type` (`HopcastOnlineEventType.filesToBeDownloaded` with `fileIds`, `cloudReady` with `deviceUuid`, `cloudDisconnected`, `cloudError` with `reason`, `unknown`). |
+| `Stream<List<HopcastPeer>> peers` | 0.6.0. Neighbours **with capabilities**: `HopcastPeer { neighbor, info, platform }`, `HopcastPeerInfo { platform, links, wifiCapabilities, maxFileBytes (null = no limit), isForeground, hasWifi, hasBluetooth, fits(totalBytes) }`. Use it instead of `neighbors` for media sends. |
+| `Stream<HopcastAppBytes> appBytes` | 0.6.0. Small messages: `from`, `bytes`. |
+| `Stream<HopcastPendingPayload> pendingPayloads` | 0.6.0. Bluetooth wake ("a large payload waits"), once per transfer id: post a local notification. |
 | `Stream<HopcastTransferHandoff> transferHandoffs` | One summary per **orchestrated** (online) transfer: `instructionId`, `status` (`HopcastHandoffStatus.success/failure`), `reason`, `bytesTotal`, `files` (`HopcastHandoffFile { fileId, bytes, direction }`), `isSuccess`. |
 
 Online types: `HopcastMode { offlineOnly, onlineOnly, hybrid }`;
@@ -224,7 +290,16 @@ Errors: `HopcastIdentityException` (extends `PlatformException`) with
 
 `HopcastNeighbor`: `endpointId` (volatile, **never persist it**), `displayName`.
 
+0.6.0 transport enum `HopcastOfflineTransport`: `bluetoothAndWifi` (iOS
+`.networkAndBluetooth` / Android `BLE_WIFI_DIRECT`), `bluetooth`,
+`androidBleWifiAware`, `androidNearby`, `iosNetwork`, `iosMultipeer`,
+`iosNetworkAndMultipeer`. Constants: `kHopcastFlutterVersion` (`'0.6.0'`),
+`kHopcastDefaultBluetoothMaxFileBytes` (262144),
+`kHopcastMaxBluetoothMaxFileBytes` (2097152), `kHopcastMaxAppBytes` (24000).
+
 `HopcastTransferEvent` fields: `type`, `isReceiver`, `transferId`, `peerName`,
+`endpointId` (0.6.0), `state` (0.6.0, `HopcastTransferState`), `errorReason`
+(0.6.0, typed `HopcastTransferErrorReason`; replaces the deprecated `reason`),
 `fileName`, `localPath`, `reason`, `bytesTransferred`, `totalBytes`,
 `fileIndex`, `fileTotal`, `totalPeers`, `totalFiles`, `senderName`,
 `fileCount`, `meta`, `outcomes`. Getters: `isInvitation`, `isFileCompleted`,
@@ -241,6 +316,7 @@ Errors: `HopcastIdentityException` (extends `PlatformException`) with
 | `fileFailed` | both | `fileName`, `reason`, `peerName` |
 | `transferFailed` | both | `reason`, `peerName` |
 | `bulkFinished` | sender | `outcomes`: a list of `HopcastTransferOutcome { peerName, status (SUCCESS/FAILED), reason?, isSuccess }` |
+| `stateChanged` | both | 0.6.0. `state` (`HopcastTransferState`: `invited`, `accepted`, `inProgress`, `finished`, `cancelled`, `failed`…, `isTerminal`), `endpointId`, `peerName`. The per-recipient outcome of a `trySendFiles` send. |
 | `unknown` | — | Ignore it. Always keep a `default:` branch. |
 
 Content layout (online / hybrid): the SDK's `cacheDirectory` is
@@ -249,17 +325,23 @@ Content layout (online / hybrid): the SDK's `cacheDirectory` is
 iOS). A content can be served only if its file exists at
 `<that directory>/<contentId>`.
 
-`reason` and `status` hold opaque native enum names, such as `PEERDISCONNECTED`
-or `INVITATIONREJECTED`. Treat them as strings and never match them exhaustively.
+Failure reasons: use the typed `errorReason` (`HopcastTransferErrorReason`:
+`peerDisconnected`, `invitationRejected`, `sourceUnreadable`, `storageFailure`,
+`payloadFailure`, `cancelled`, `connectionTimeout`, `stalled`, `backendError`,
+`controlChannelError`, `unknown`). The deprecated `reason` / `status` strings
+hold opaque native enum names (`PEERDISCONNECTED`…): never match them
+exhaustively. A rejected invitation now reads `stateChanged(failed)` +
+`invitationRejected` (0.4.x: cancelled).
 
-There is no `disconnect`, `connectedPeers`, `activeTransfers`,
-`isTransferInProgress` or `runProtocolSelfCheck` in Dart: they are Android-only
-in the native SDK and the plugin exposes only what both platforms have. Track
-your own sends through `transferEvents`, keyed by the id `sendFiles` returned
-(see the next section for when `bulkFinished` is not emitted).
-Never reach them through a custom platform channel.
+There is no `disconnect`, `activeTransfers`, `isTransferInProgress`,
+`runProtocolSelfCheck`, foreground-service helper or `setCrossPlatformWifi` in
+Dart: they are platform-specific in the native SDK. The experimental Android
+access point → iPhone is reachable only through the native hooks described in
+`transports.md`. Track your own sends through `transferEvents`, keyed by the id
+`trySendFiles` / `sendFiles` returned. Never reach native APIs through a custom
+platform channel.
 
-## Repeated sends to the same peer (Android)
+## Repeated sends to the same peer (Android, Nearby transport)
 
 By default (`autoDisconnectAfterTransfer: true`) the Android link is dropped
 after every send, so each `sendFiles` pays a new connection **and** the

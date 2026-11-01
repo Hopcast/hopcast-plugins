@@ -5,13 +5,14 @@
     "email": "contact@hopcast.io"
   },
   "metadata": {
-    "description": "Official Hopcast plugins for coding agents."
+    "description": "Official Hopcast plugins for coding agents.",
+    "version": "1.3.0"
   },
   "plugins": [
     {
       "name": "hopcast-integration",
       "source": "./plugins/hopcast-integration",
-      "description": "Integrate the Hopcast device-to-device file-sharing SDK (Flutter, iOS, Android; offline, online, hybrid).",
+      "description": "Integrate the Hopcast device-to-device file-sharing SDK 0.6.0 (Flutter, iOS, Android; offline, online, hybrid; Bluetooth LE + Wi-Fi, iPhone ↔ Android).",
       "category": "development"
     }
   ]

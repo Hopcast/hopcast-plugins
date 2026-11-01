@@ -1,5 +1,18 @@
 # Getting the Hopcast SDK and the SDK key
 
+> **Release status — 0.6.0 is a release candidate (rc1, 2026-11-01), not
+> published yet.** <!-- flip-at-0.6.0-publication -->
+> The coordinates below are the ones 0.6.0 will use once published: iOS tag
+> `0.6.0` + GitHub Release asset on `Hopcast/hopcast-sdk-ios`, Maven version
+> `0.6.0` in `Hopcast/hopcast-sdk-android`, tag `0.6.0` on
+> `Hopcast/hopcast-sdk-flutter`. Until then they do not resolve. Latest
+> published versions: iOS `0.4.1`, Android `0.5.2`, Flutter `0.4.1`.
+> If a `0.6.0` resolution fails, tell the developer it is not published yet,
+> and ask whether to wait or to integrate the latest published versions (same
+> sources, previous version numbers; none of the 0.6.0-only APIs —
+> transports, `trySendFiles`, `peerInfo`, `sendBytes` on iOS — exist there).
+> Never point the app at a local build, `mavenLocal()` or a private repository.
+
 ## Access model: the key is the gate
 
 The SDK packages can be **downloaded freely**, with no registry credentials and
@@ -28,17 +41,22 @@ missing, stop and ask the developer for it. Never invent one.
 |---|---|
 | Package URL | `https://github.com/Hopcast/hopcast-sdk-ios` |
 | Product / module | `HopcastKit` (`import HopcastKit`) |
-| Version rule | `from: "0.4.1"`, which means "up to next major" |
+| Version rule | `exact: "0.6.0"` (pre-1.0 minors may change experimental APIs) |
+| Min | iOS 14 (Flutter plugin: iOS 15), Xcode 15+ |
 | Auth | none |
 
-The package is a binary XCFramework. SwiftPM downloads it and checks its
-checksum. Nothing else is needed.
+The repository's `Package.swift` declares a `binaryTarget(url:checksum:)`: the
+`HopcastKit.xcframework.zip` is an asset of the GitHub Release `0.6.0`
+(`https://github.com/Hopcast/hopcast-sdk-ios/releases/download/0.6.0/HopcastKit.xcframework.zip`),
+and SwiftPM downloads it and verifies its checksum. The app only adds the
+package. Never download the zip by hand, vendor it, or edit the checksum: a
+checksum mismatch means a wrong or tampered asset; contact Hopcast.
 
 How to add it depends on the project type:
 
 1. **`Package.swift` project**: add it to `dependencies`:
    ```swift
-   .package(url: "https://github.com/Hopcast/hopcast-sdk-ios", from: "0.4.1")
+   .package(url: "https://github.com/Hopcast/hopcast-sdk-ios", exact: "0.6.0")
    ```
    Then add it to the target:
    ```swift
@@ -51,7 +69,7 @@ How to add it depends on the project type:
    packages:
      HopcastKit:
        url: https://github.com/Hopcast/hopcast-sdk-ios
-       from: 0.4.1
+       exactVersion: 0.6.0
    targets:
      App:
        dependencies:
@@ -61,7 +79,7 @@ How to add it depends on the project type:
    about 30 seconds:
    1. **File → Add Package Dependencies…**
    2. Paste `https://github.com/Hopcast/hopcast-sdk-ios`.
-   3. Choose "Up to Next Major" from `0.4.1`.
+   3. Choose "Exact Version" `0.6.0`.
    4. Add `HopcastKit` to the app target.
 
    Wait for confirmation before continuing. Edit `project.pbxproj` by hand only
@@ -75,7 +93,7 @@ Check the result with `xcodebuild -resolvePackageDependencies`, then build.
 
 | | |
 |---|---|
-| Coordinates | `fr.hopcast:sdk-hopcast-android:0.5.2` |
+| Coordinates | `fr.hopcast:sdk-hopcast-android:0.6.0` |
 | Repository | `https://raw.githubusercontent.com/Hopcast/hopcast-sdk-android/main/maven` (a static Maven repo served from the public GitHub repo `Hopcast/hopcast-sdk-android`) |
 | Auth | none |
 
@@ -109,7 +127,7 @@ Check the result with `xcodebuild -resolvePackageDependencies`, then build.
    ```kotlin
    // app/build.gradle.kts
    dependencies {
-       implementation("fr.hopcast:sdk-hopcast-android:0.5.2")
+       implementation("fr.hopcast:sdk-hopcast-android:0.6.0")
        coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")   // mandatory
    }
    ```
@@ -119,7 +137,12 @@ WebSocket transport `io.netty:netty-codec-http`, coroutines…) resolve
 automatically from `google()` and `mavenCentral()`. Do not add
 `netty-codec-http` yourself: that workaround was only needed with 0.5.1, whose
 POM missed it (online mode never reached `onCloudReady`). If the project pins
-0.5.1, upgrade to 0.5.2 and remove the manual dependency.
+0.5.1, upgrade and remove the manual dependency.
+
+Only `fr.hopcast:sdk-hopcast-android` is for apps. The
+`fr.hopcast:sdk-hopcast-android-debug` diagnostic artifact (SDK logs) exists
+only in Hopcast's local builds for test devices: never depend on it, and never
+resolve `fr.hopcast` from `mavenLocal()` in an app.
 `com.google.firebase:firebase-messaging` is **not** pulled in: apps that use the
 online or hybrid mode add it themselves (see `modes/online.md`).
 
@@ -132,8 +155,8 @@ or simply `./gradlew assembleDebug`.
 
 | | |
 |---|---|
-| Package | `hopcast_flutter` `0.4.1` |
-| Source | git repository `https://github.com/Hopcast/hopcast-sdk-flutter`, tag `0.4.1` (**not** published on pub.dev) |
+| Package | `hopcast_flutter` `0.6.0` |
+| Source | git repository `https://github.com/Hopcast/hopcast-sdk-flutter`, tag `0.6.0` (**not** published on pub.dev) |
 | Auth | none |
 
 ```yaml
@@ -142,23 +165,30 @@ dependencies:
   hopcast_flutter:
     git:
       url: https://github.com/Hopcast/hopcast-sdk-flutter
-      ref: 0.4.1
+      ref: 0.6.0
 ```
 
 Then run `flutter pub get`. Do **not** use `flutter pub add hopcast_flutter`
 without the git options: the package is not on pub.dev.
 
-The plugin **embeds** both native SDKs, so there is nothing to install natively:
-- Android: the AAR `fr.hopcast:sdk-hopcast-android:0.5.2` ships inside the plugin
-  as a local Maven repository, which the plugin's Gradle script adds to every
-  project automatically. Do **not** add the Hopcast Maven URL or the Android
-  dependency to the app yourself.
-- iOS: the `HopcastSDKKit.xcframework` is vendored by the plugin's podspec. Do
-  **not** add the `hopcast-sdk-ios` Swift package to the Runner.
+The plugin brings both native SDKs 0.6.0, so there is nothing to add natively:
+- Android: the AAR `fr.hopcast:sdk-hopcast-android:0.6.0` is resolved from the
+  public static Maven repository
+  `https://raw.githubusercontent.com/Hopcast/hopcast-sdk-android/main/maven`,
+  which the plugin's Gradle script injects into every project (restricted to
+  the `fr.hopcast` group). Do **not** add the Android dependency yourself. Add
+  the repository to `dependencyResolutionManagement` only if
+  `settings.gradle(.kts)` uses `RepositoriesMode.FAIL_ON_PROJECT_REPOS`.
+  (Plugin ≤ 0.4.1 embedded the AAR instead; a network-restricted CI must now
+  allow that URL.) `HOPCAST_MAVEN_LOCAL=1` / `hopcastMavenLocal=true` is for
+  Hopcast's RC testing only: never use it for a release build.
+- iOS: the public `HopcastKit.xcframework` 0.6.0 (module `HopcastKit`) is
+  vendored by the plugin's podspec. Do **not** add the `hopcast-sdk-ios` Swift
+  package to the Runner. (Plugin ≤ 0.4.1 vendored `HopcastSDKKit`.)
 
-Plugin 0.4.1 embeds Android SDK 0.5.2 (plugin 0.4.0 embedded 0.5.1: upgrade
-the `ref` if the project still uses it, and drop any manual `netty-codec-http`
-dependency or Hopcast-specific R8 rule added as a workaround).
+Plugin 0.6.0 wraps the native SDKs 0.6.0 (0.4.1 wrapped iOS 0.4.1 and Android
+0.5.2). Drop any manual `netty-codec-http` dependency or Hopcast-specific R8
+rule left from plugin 0.4.0.
 
 The host app still needs the Gradle settings (desugaring, packaging excludes)
 and the iOS settings (deployment target, Info.plist) from

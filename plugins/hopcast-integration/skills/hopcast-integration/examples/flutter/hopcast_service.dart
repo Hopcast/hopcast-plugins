@@ -1,4 +1,8 @@
-// Reference integration of hopcast_flutter 0.4.1 — offline, online and hybrid.
+// Reference integration of hopcast_flutter — offline, online and hybrid.
+// Written against the 0.4.1 Dart API (analyzer-clean on 0.4.1), which 0.6.0
+// keeps. With 0.6.0, `sendFiles` and `HopcastTransferOutcome.reason` are
+// deprecated (analyzer infos): prefer `trySendFiles` + `errorReason`, and add the
+// 0.6.0 build options (offlineTransport…) — see platforms/flutter.md.
 //
 // Copy this file into the host app (e.g. lib/services/hopcast_service.dart) and
 // adapt the marked spots: the serviceId, the incoming-transfer policy, what to
