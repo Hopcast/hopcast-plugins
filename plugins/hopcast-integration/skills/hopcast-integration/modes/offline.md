@@ -36,21 +36,19 @@ Rules the integration must respect:
    `bulkFinished`), then send to the next.
 6. Before a large send, check Wi-Fi (`isWifiEnabled()` on Android) and ask the
    user to turn it on if it is off. On Android, a phone with its **mobile
-   hotspot** on cannot use Wi-Fi Direct (much slower fallback): ask the user to
-   turn it off.
-7. **Repeated sends to the same peer** (e.g. a photographer sending photo after
-   photo): do **not** disconnect after each transfer. On Android every new
-   connection repays the Wi-Fi Direct upgrade (13–16 s when one phone is on
-   4G). Connect once, keep the link (`setAutoDisconnectAfterTransfer(false)`
-   natively, `build(autoDisconnectAfterTransfer: false)` in Flutter), send each
-   file over the open link or batch files in one `sendFiles`, and disconnect
-   when the session ends. iOS keeps its session open anyway (Android `BLE*`
-   transports keep their Bluetooth links too).
+   hotspot** on cannot use Wi-Fi Direct: ask the user to turn it off.
+7. **Links are automatic.** Neighbours are linked over Bluetooth and kept;
+   large files switch to Wi-Fi by themselves. Do not disconnect after each
+   transfer. A large send to a same-platform peer reachable only over
+   Bluetooth **waits for Wi-Fi**: show "waiting" on
+   `onOutgoingPendingPayload` / `outgoingPendingPayloads`.
 8. **Send with `trySendFiles` (0.6.0) and handle every refusal.** A refusal
    creates nothing and emits no event. `tooLargeForBluetooth` (typically
    iPhone ↔ Android, above 256 KiB) is an app decision: compress under
    `peerInfo(...).maxFileBytes`, send a thumbnail, or tell the user
-   (`transports.md`).
+   (`transports.md`). It can also arrive **after** the start as
+   `transferFailed(tooLargeForBluetooth)`: handle both. Show peer names as
+   `alias ?? displayName` (Flutter `peer.label`).
 9. A recipient that rejects ends in `failed` + `invitationRejected` (not
    `cancelled`); `cancelled` now only means `cancelTransfer` was called.
 
@@ -141,12 +139,11 @@ Platform setup: `platforms/flutter.md`.
 
 Use `examples/ios/HopcastManager.swift` with `mode: .offlineOnly`.
 
-**On `.networkAndBluetooth` / `.bluetooth` (the 0.6.0 default with the
-Bluetooth key), neighbours are linked automatically** (the 0.6.0 integration
+**Neighbours are linked automatically over Bluetooth** (the 0.6.0 integration
 guide simply calls `inviteNeighbors` on every `onNeighborsChanged`) and
-`trySendFiles` can be called directly. **On `.network` / `.multipeer` / `.both`,
-you must connect before you send.** The Flutter plugin does this for you
-(`trySendFiles` invites first). In native code it is two steps:
+`trySendFiles` can be called directly once the peer is connected. The Flutter
+plugin invites first for you. To control the connection explicitly in native
+code, it is two steps:
 
 ```swift
 // 1. Connect: the peer gets onIncomingConnectionRequest (unless it auto-accepts connections)
@@ -156,10 +153,9 @@ HopcastSDK.inviteNeighbors(endpointIds: [peer.endpointId])
 HopcastSDK.sendFiles(endpointIds: [peer.endpointId], files: [fileURL])
 ```
 
-`sendFiles` returns `nil` when the recipient is not connected yet, the file
-cannot be read, the device is not provisioned, or the files exceed the
-Bluetooth cap with no shared Wi-Fi; `trySendFiles` returns the same cases as a
-typed `.refused(reason)` (`platforms/ios.md`). The example queues files until
+`trySendFiles` returns a typed `.refused(reason)` when the recipient is not
+connected yet, the file cannot be read, the device is not ready, or the files
+exceed the Bluetooth cap with no possible Wi-Fi (`platforms/ios.md`). The example queues files until
 the connection is `.established`, then sends them.
 
 Builder for offline-only:
@@ -170,7 +166,7 @@ HopcastSDK.builder(deviceId: displayName, cacheDirectory: cacheDir)
     .setServiceId("acmeshare")             // == NSBonjourServices
     .setAutoAcceptConnections(false)       // AirDrop-style: the receiver confirms
     .setAutoAcceptTransfers(false)         // invitations go through onTransferInvitation
-    .build()
+    .build()                               // then check HopcastSDK.integrationError (or buildOrThrow())
 // then: listeners → HopcastSDK.enableOfflineMode()  (or startSharing(listener:))
 ```
 
@@ -193,10 +189,8 @@ It is the same two-step flow as on iOS. First connect with
 `HopcastSDK.inviteNeighbors(listOf(endpointId))`. Then, on
 `onConnectionStateChanged(CONNECTION_ESTABLISHED, peer)`, call
 `HopcastSDK.sendFiles(listOf(endpointId), files)` (or `trySendFiles`, typed,
-`platforms/android.md`). (On `NEARBY`, calling `sendFiles` for a peer that is
-not connected yet also works: the SDK queues a bulk send and connects itself.
-On `BLE*` transports Bluetooth links are automatic; an unconnected recipient is
-refused with `NO_CONNECTED_RECIPIENT`.)
+`platforms/android.md`). Bluetooth links are automatic; an unconnected
+recipient is refused with `NO_CONNECTED_RECIPIENT`.
 
 Builder for offline-only:
 
@@ -206,23 +200,16 @@ HopcastSDK.Builder(displayName, applicationContext, lifecycleOwner, File(filesDi
     .setServiceId("acmeshare")
     .setAutoAcceptConnections(false)
     .setIncomingTransferPolicy(IncomingTransferPolicy.MANUAL)
-    .setAutoDisconnectAfterTransfer(false)   // keep the link across sends to the same peer
-    .build()
+    .buildOrThrow()                          // requirements checked (HopcastIntegrationException)
 // then: provision (if needed) → listeners → HopcastSDK.enableOfflineMode()
 ```
 
 Android-only helpers:
 - `IncomingTransferPolicy.AUTO_ACCEPT_TRUSTED` together with
   `setTrustStore(SharedPrefsTrustStore(context))` auto-accepts trusted senders.
-- `setAutoDisconnectAfterTransfer(false)` keeps the link open, so repeated sends
-  to the same peer skip the 13–16 s connection + Wi-Fi upgrade. End the session
-  with `disconnect(endpointId)`, guarded by
-  `!HopcastSDK.isTransferInProgress(endpointId)` (the example's
-  `endSession`). Use `true` only when each send goes to a different peer.
 - `HopcastSDK.connectedPeers`, `activeTransfers` and
   `isTransferInProgress(endpointId)` (0.5.2+) tell what is connected and
   running.
-- `TransferEvent.BulkSendFinished` gives the result for each recipient
-  (`NEARBY` only).
+- `HopcastSDK.getMissingPermissions()` before `startSharing()`.
 
 Platform setup: `platforms/android.md`.

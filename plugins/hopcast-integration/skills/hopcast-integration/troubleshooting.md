@@ -8,48 +8,47 @@ three.
 **0.6.0** (or iOS 0.4.1 / Android 0.5.2 / Flutter 0.4.1 if 0.6.0 is not
 published yet, see `distribution.md`). Several field bugs below exist only in
 Android 0.5.1 / plugin 0.4.0: the fix is the upgrade, not app-side rules or
-extra dependencies. Also check the **transport** in use
-(`offlineTransport`): most 0.6.0 surprises come from it.
+extra dependencies. Then check **`integrationError`** (Flutter
+`integrationError()`): with a missing requirement the engine never starts.
 
 **Release builds have no SDK logs** (0.6.0). To diagnose on test devices, ask
 Hopcast for the diagnostic build; never ship it.
 
 ## Nothing happens / no device discovered
+0. **Integration requirement missing.** `HopcastSDK.integrationError` (Flutter
+   `integrationError()`) is set: the engine did not start. Its `missing` list
+   names each item (iOS Info.plist keys / background modes / Bonjour service;
+   Android `MinApiLevel`, a removed manifest permission, no `connectedDevice`
+   service). Fix and relaunch. Use `buildOrThrow()` in development.
 1. **Not provisioned.** The SDK is inert until `provision` has succeeded once.
    Check `isProvisioned()`. The native logs show a warning on every ignored call.
 2. **`serviceId` mismatch.** Both devices must use the same value. On iOS,
-   `NSBonjourServices` must contain `_<serviceId>._tcp` and `_<serviceId>._udp`
-   exactly.
-3. **iPhone with Android.** They only see each other when **both** run a
-   Bluetooth transport: iOS `.networkAndBluetooth` / `.bluetooth` (needs
-   `NSBluetoothAlwaysUsageDescription`), Android `BLE_WIFI_DIRECT` /
-   `BLE_WIFI_AWARE` / `BLE` on API 26+. The Android default `NEARBY` never sees
-   iPhones; Flutter: `offlineTransport: HopcastOfflineTransport.bluetoothAndWifi`.
-4. **Two Android phones on different transports.** A `NEARBY` phone and a
-   `BLE*` phone never see each other: build them all the same way.
-5. **A 0.6.0 iPhone and a 0.4.1 iPhone.** 0.4.1 only speaks
-   MultipeerConnectivity: pin `.both` / `.multipeer` (Flutter
-   `iosNetworkAndMultipeer`) during the rollout.
-6. **`startSharing()` not called**, or the app is in the background on a
-   transport that pauses there (Wi-Fi-only transports; Android without a
-   `connectedDevice` foreground service; Flutter Android without
-   `keepSharingInBackground: true`). See the matrix in `transports.md`.
-7. **Android permissions denied.** Check `requestPermissions()` /
-   `getRequiredPermissions()`. If the user chose "Don't ask again", send them to
+   `NSBonjourServices` must contain `_<serviceId>._tcp` exactly.
+3. **A leftover transport option.** `setOfflineTransport` / `offlineTransport:`
+   (e.g. `NEARBY`, `.network`, `.both`) on some phones only: they no longer see
+   the automatic-mode phones (nor iPhone ↔ Android). Remove it everywhere,
+   except during a documented mixed-version rollout.
+4. **A 0.6.0 phone and a 0.4.1 iPhone / 0.5.2 Android phone.** They never see
+   each other: see the rollout escape hatch in `migration-0.6.0.md`.
+5. **`startSharing()` not called**, or the app is in the background without
+   background support (Android without a running `connectedDevice` foreground
+   service; Flutter Android without `keepSharingInBackground: true`). See the
+   matrix in `transports.md`.
+6. **Android permissions denied.** Check `getMissingPermissions()` (Flutter
+   `missingPermissions()` / `requestPermissions()`). If the user chose "Don't ask again", send them to
    the app settings. On some OEM builds, location must be turned on system-wide.
-8. **iOS Local Network or Bluetooth denied.** Settings → the app → Local
+7. **iOS Local Network or Bluetooth denied.** Settings → the app → Local
    Network / Bluetooth.
-9. **Radios off.** Bluetooth must be on (both devices) and Wi-Fi should be on.
-10. **Simulator or emulator.** Use real devices.
-11. Wait a few seconds, or call `startSharing()` again: it is safe and refreshes
+8. **Radios off.** Bluetooth must be on (both devices) and Wi-Fi should be on.
+9. **Simulator or emulator.** Use real devices.
+10. Wait a few seconds, or call `startSharing()` again: it is safe and refreshes
     discovery. In the background, iOS discovery is slower (overflow area).
 
 ## The receiver never gets the file
 - The invitation was never accepted. Is the transfer-event listener attached
   **before** `startSharing()`? Events are not buffered.
-- iOS: the first send to a new peer waits up to about 25 s while the connection
-  is set up. Move the devices closer and retry.
-- Look at the `bulkFinished` outcomes for `FAILED` and read the `reason`.
+- Read the per-recipient outcome: `stateChanged(failed)` + `transferFailed`
+  `errorReason` (legacy `sendFiles`: `bulkFinished` outcomes).
 - Android **release** build only (transfers never complete,
   `ClassCastException: …LinkedTreeMap cannot be cast to …` on file receipt, or
   `Can't find '[toLeakAwareBuffer]'` from Netty): SDK 0.5.1 was broken by the
@@ -68,13 +67,21 @@ Use `trySendFiles` to get the reason; a refusal emits no event.
 - `notReady`: not provisioned or not built.
 - `sourceUnreadable`: no readable, non-empty file. Check the paths.
 - `noConnectedRecipient`: resolve `endpointIds` fresh from the latest neighbour
-  snapshot; on Wi-Fi-only transports connect first (`inviteNeighbors`).
+  snapshot; wait until the peer is linked (`connectedPeers`).
 - `tooLargeForBluetooth`: the call's total size exceeds the Bluetooth cap
-  (256 KiB by default, `peerInfo(...).maxFileBytes`) and the peer shares no
-  Wi-Fi technology (typically iPhone ↔ Android). Expected behaviour, not a bug:
-  the app compresses under the cap, sends a thumbnail, sends fewer files per
-  call, or tells the user. If the app encrypts and pads, the padded ciphertext
-  counts. Do not "fix" it with the experimental access point.
+  (256 KiB by default, `peerInfo(...).maxFileBytes`) and no Wi-Fi is possible
+  with that peer (`canUpgradeToWifi == false`: iPhone ↔ Android, Wi-Fi off,
+  Android API < 29). Expected behaviour, not a bug: the app compresses under
+  the cap, sends a thumbnail, sends fewer files per call, or tells the user. If
+  the app encrypts and pads, the padded ciphertext counts. There is no
+  iPhone ↔ Android Wi-Fi.
+- The legacy `sendFiles` does not return `null` for this: it returns an id,
+  then `failed` + `transferFailed(tooLargeForBluetooth)`.
+
+## A started send fails with `tooLargeForBluetooth`
+Discovered after the start: the recipient's Wi-Fi is off, Wi-Fi was lost before
+the file left, or (online / hybrid) the server instructed an iPhone ↔ Android
+transfer above the Bluetooth cap. Same app decision as the refusal.
 
 ## A rejected send shows `failed`, not `cancelled` (0.6.0)
 Expected: a rejected invitation now ends in `failed` + `invitationRejected`,
@@ -85,14 +92,17 @@ only follows `cancelTransfer`. Update the UI mapping.
 Same platform, peer reachable only over Bluetooth: the SDK woke it with a
 `pending` and waits up to 10 min for the Wi-Fi channel. iOS receiver in the
 background: fetched in a ~25 s window or when it returns to the foreground;
-Android receiver: Wi-Fi must be on (else `payloadFailure`). Use
-`pendingPayloads` / `PendingPayloadListener` to notify the receiving user.
+Android receiver: Wi-Fi must be on (else `tooLargeForBluetooth`). Use
+`pendingPayloads` / `onPendingPayload` to notify the receiving user, and
+`outgoingPendingPayloads` / `onOutgoingPendingPayload` to show "waiting for
+Wi-Fi" on the sender.
 
 ## iOS: nothing received after the app was killed or in the background
 - `UIBackgroundModes` `bluetooth-central` + `bluetooth-peripheral` missing.
 - The SDK is not built (with its listeners) in `didFinishLaunching` on every
-  launch, so the event that relaunched the app was lost. Flutter: build as
-  early as possible in `main()` (known 0.6.0 limitation).
+  launch, so the event that relaunched the app was lost. Flutter: the plugin's
+  early native build handles it unless `HopcastEarlyBuild = NO`, or
+  `release()` was called (it forgets the configuration).
 - The user force-quit the app: iOS does not relaunch it until it is opened.
 
 ## Android: background stops after a while, or `startForeground` crashes
@@ -100,31 +110,22 @@ Android receiver: Wi-Fi must be on (else `payloadFailure`). Use
   background / before the Bluetooth permissions (Android 14+ refuses both).
 - The task was swiped away: `HopcastService` stops itself.
 - Play Console rejects the release: declare the `connectedDevice` foreground
-  service type (targetSdk 34+), or remove the permission with
-  `tools:node="remove"` if the app never runs one.
+  service type (targetSdk 34+). Never remove the permission with
+  `tools:node="remove"`: the SDK then reports an integration error.
 
 ## Transfers are extremely slow
 - Wi-Fi is off on one side, so the transfer fell back to Bluetooth.
 - Android 13+: `NEARBY_WIFI_DEVICES` was not granted, so the transfer cannot
   switch to Wi-Fi.
 - Sends to **different** peers are fired in a tight loop. Serialize them: wait
-  for the end of each send (`bulkFinished`, or on Android the last sender-side
-  `fileCompleted` / `TRANSFER_FINISHED` for a send to an already-connected
-  peer) before the next one.
+  for each recipient's terminal state before the next one.
 - The transfer went over Bluetooth (no Wi-Fi channel with that peer): 256 KiB
   take 7–20 s. Check `peerInfo(...).links` / `maxFileBytes`.
 
-## Every send to the same peer takes 13–16 s (or more) to start (Android `NEARBY`)
-- The link is dropped after each transfer, so every send pays a new connection
-  plus the Wi-Fi Direct upgrade (13–16 s when one phone is on 4G / another
-  network). Keep it: `setAutoDisconnectAfterTransfer(false)` (Flutter:
-  `build(autoDisconnectAfterTransfer: false)`), connect once, send over the open
-  link or batch files in one `sendFiles`, disconnect when the session ends. Do
-  not add `disconnect` calls after each transfer.
-- **Mobile hotspot on** (either phone): Nearby reports `MEDIUM_ERROR`
-  `WIFI_HOTSPOT_ENABLED` and falls back to a slower medium (about 38 s to
-  start observed). OS limitation, not fixable by the SDK or the app: ask the
-  user to turn tethering off.
+## Large files never switch to Wi-Fi (Android)
+- **Mobile hotspot on** (either phone): Wi-Fi Direct cannot be created. OS
+  limitation: ask the user to turn tethering off.
+- API 26–28: Bluetooth only (`canUpgradeToWifi == false`).
 - Android: the AAR was shrunk or re-processed. Integrate it as is.
 
 ## Build errors

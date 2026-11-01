@@ -43,8 +43,8 @@ available. Nothing to integrate.
 
 ### `serviceId`: discovery namespace
 Only devices built with the **same** `serviceId` see each other. On iOS it must
-match `NSBonjourServices` in `Info.plist` (`_<serviceId>._tcp`,
-`_<serviceId>._udp`), otherwise discovery is blocked silently.
+match `NSBonjourServices` in `Info.plist` (`_<serviceId>._tcp`); `build()`
+reports a mismatch as an integration error.
 
 ### `deviceId` / display name
 The name peers see. Generate it **once and persist it**. Do not regenerate it on
@@ -60,32 +60,37 @@ Every incoming offline transfer arrives as an **invitation**. Nothing is receive
 until the app accepts it. Build the trust policy (allow list, block list, ask
 the user) on top of that.
 
+### Integration requirements (checked at build)
+`build()` checks the app's setup (iOS: Bluetooth usage, Bluetooth background
+modes, local network usage, Bonjour service; Android: device API ≥ 26, merged
+permissions, `connectedDevice` foreground service). Missing → the engine does
+not start and `integrationError` / `buildOrThrow` name each item. Runtime
+permissions the user has not granted are a separate state (Android
+`getMissingPermissions`).
+
 ### Transport facts
-- **iPhone ↔ Android works over Bluetooth LE only**, when both phones run a
-  Bluetooth transport (iOS `.networkAndBluetooth`, the default with the
-  Bluetooth usage key; Android `BLE_WIFI_DIRECT`, opt in: the Android default
-  stays `NEARBY`, which never sees iPhones). Across platforms, files are capped
-  at **256 KiB per send** by default and larger ones are **refused**
+- **One automatic mode, nothing to choose**: Bluetooth LE for discovery,
+  wake-up, messages and small files; silent switch to peer-to-peer Wi-Fi for
+  large files between phones of the same platform.
+- **iPhone ↔ Android works over Bluetooth LE only.** Files are capped at
+  **256 KiB per send** by default and larger ones are **refused / failed**
   (`tooLargeForBluetooth`): the app compresses or gives up.
 - **The SDK proposes, the app decides**: it reports capabilities
-  (`peerInfo`, `maxFileBytes`) and typed outcomes; compression, waiting for
-  Wi-Fi, cancelling stale copies are app policy.
+  (`peerInfo`, `maxFileBytes`, `canUpgradeToWifi`, `alias`) and typed
+  outcomes; compression, "waiting for Wi-Fi" UI, cancelling stale copies are
+  app policy.
 - **Wi-Fi must be on** for speed. Over Bluetooth, 256 KiB take 7–20 s.
-- iOS 0.6.0 no longer uses MultipeerConnectivity by default, so it does not see
-  0.4.1 iPhones unless the transport is pinned to `.both` / `.multipeer`.
-- **Background**: Bluetooth transports keep working in the background (iOS:
+- 0.6.0 phones do not see 0.4.1 iPhones nor 0.5.2 Android phones
+  (mixed rollouts: `migration-0.6.0.md`).
+- **Background**: Bluetooth keeps working in the background (iOS:
   `UIBackgroundModes` + build in `didFinishLaunching`, relaunched by
   CoreBluetooth after a system termination, not after a user force-quit;
-  Android: a `connectedDevice` foreground service). Wi-Fi-only transports run
-  in the foreground. Matrix: `transports.md`.
+  Android: a `connectedDevice` foreground service). Matrix: `transports.md`.
 - **Security**: the Bluetooth link is not encrypted and Wi-Fi Direct / Aware has
   no TLS (protocol v1). Encrypt private content end to end in the app.
-- Android `NEARBY`: **one D2D link at a time** per device. Serialize large or
-  many-recipient sends. For repeated sends to the **same** peer, keep the link
-  open instead of reconnecting each time (a new connection costs 13–16 s of
-  Wi-Fi upgrade across networks); see the platform guides. Bluetooth
-  transports hold up to 8 Bluetooth links.
+- Up to 8 simultaneous Bluetooth links; Android: one Wi-Fi Direct group at a
+  time. Serialize large or many-recipient sends.
 - Android: a phone with its **mobile hotspot** on cannot use Wi-Fi Direct;
-  transfers fall back to a much slower path. Ask users to turn it off.
+  large files cannot switch to Wi-Fi. Ask users to turn it off.
 - Testing needs **two real devices**. Simulators and emulators build and link,
   but cannot discover peers.

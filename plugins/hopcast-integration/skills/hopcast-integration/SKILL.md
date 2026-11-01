@@ -23,10 +23,10 @@ the background, or sends media: transports, behaviour by app state, the
 
 **The SDK proposes, the app decides.** The SDK reports what each neighbour can
 do and precise outcomes (typed refusals and failure reasons); it holds no
-policy. Compressing under the Bluetooth cap, choosing the transport, waiting for
-Wi-Fi and cancelling stale copies are code **you write in the app**.
+policy. Compressing under the Bluetooth cap, showing "waiting for Wi-Fi" and
+cancelling stale copies are code **you write in the app**.
 
-> **Release status: 0.6.0 is a release candidate (rc1), not published yet.**
+> **Release status: 0.6.0 is a release candidate (rc2), not published yet.**
 > <!-- flip-at-0.6.0-publication -->
 > If resolving `0.6.0` fails (tag, release asset or Maven version not found),
 > it is not published yet: say so, do not guess other versions or sources, and
@@ -68,18 +68,27 @@ Then read the mode guide: `modes/offline.md`, `modes/online.md` or
 `modes/hybrid.md`. Online and hybrid also rely on the offline guide's
 transfer-listener rules.
 
-## Step 2b — Pick the transport
+## Step 2b — Transport: nothing to choose
 
-| The app needs | iOS | Android | Flutter `offlineTransport:` |
-|---|---|---|---|
-| iPhone ↔ Android, or background operation (**recommended**) | `.networkAndBluetooth` (default when `NSBluetoothAlwaysUsageDescription` is declared) | `BLE_WIFI_DIRECT` (opt in; API 26+) | `bluetoothAndWifi` |
-| Same platform only, foreground, 0.5.2 behaviour | `.network` | `NEARBY` (**default**) | `null` (native defaults: iOS Bluetooth if the key is declared, Android Nearby) |
-| Coexist with 0.4.1 iPhones during a rollout | `.both` / `.multipeer` | — | `iosNetworkAndMultipeer` |
+0.6.0 runs **one automatic mode** on every platform: Bluetooth LE for
+discovery, wake-up, messages and small files, and a silent switch to
+peer-to-peer Wi-Fi for large files between phones of the same platform (iOS
+Network.framework / AWDL, Android Wi-Fi Direct / Aware). Never call
+`setOfflineTransport` / pass Flutter `offlineTransport:` in a new integration
+(deprecated; migration escape hatch only, see `migration-0.6.0.md`).
 
-Ask when unsure: "Will your users exchange between iPhones and Android phones?"
-and "Must it work while the app is in the background?". Over Bluetooth only,
-files are capped at **256 KiB per send**: tell the developer early, the app
-must compress media or refuse (`transports.md`).
+Tell the developer early: **iPhone ↔ Android is Bluetooth only**, files are
+capped at **256 KiB per send** (end-to-end padding counts). The SDK says so
+(`maxFileBytes`, `canUpgradeToWifi`, `tooLargeForBluetooth`); the app decides
+(compress, thumbnail, skip). Details: `transports.md`.
+
+**Integration requirements are checked by `build()`**: if any is missing, the
+engine does not start and `integrationError` / `buildOrThrow` name each item.
+iOS: `NSBluetoothAlwaysUsageDescription`, `UIBackgroundModes`
+`bluetooth-central` + `bluetooth-peripheral`, `NSLocalNetworkUsageDescription`,
+`NSBonjourServices` `_<serviceId>._tcp`. Android: device API ≥ 26
+(`MinApiLevel`; set app `minSdk 26`), the SDK's merged manifest permissions
+kept, a `connectedDevice` foreground service declared (API 29+).
 
 ## Step 3 — Collect inputs (ask; never guess)
 
@@ -100,9 +109,10 @@ must compress media or refuse (`transports.md`).
    first name plus a short random suffix.
 6. Offline mode only: the **acceptance policy** for incoming transfers. Choose
    between accept all, ask the user every time, or allow/block lists.
-7. **Transport and background** (step 2b): mixed iPhone/Android users?
-   Background needed? Android background → a `connectedDevice` foreground
-   service, declared in the Play Console.
+7. **Mixed iPhone/Android users and media sizes** (step 2b): what the app
+   does with a file above the Bluetooth cap. Android: the `connectedDevice`
+   foreground service is mandatory; targetSdk 34+ → declare it in the Play
+   Console.
 8. Online / hybrid only: the **content id scheme**, where the app downloads its
    content, and whether the app already uses Firebase Cloud Messaging (for push
    wake-ups).
@@ -110,8 +120,8 @@ must compress media or refuse (`transports.md`).
 ## Step 4 — Implement
 
 1. Apply the platform setup from the guide: dependency, Gradle / Podfile /
-   Info.plist (incl. `UIBackgroundModes` for Bluetooth), permissions, Android
-   foreground service.
+   Info.plist (the four required items), Android `minSdk 26` and
+   `connectedDevice` foreground service.
 2. Copy the reference implementation into the app and adapt its `ADAPT` spots:
 
    | Platform | Reference file |
@@ -122,8 +132,11 @@ must compress media or refuse (`transports.md`).
 
    These files compile against the real SDK (0.4.1 / 0.5.2 API, unchanged in
    0.6.0). Keep their structure and their order of calls, and apply the 0.6.0
-   additions from the platform guide: transport choice, `trySendFiles` with
-   refusal handling, iOS build in `didFinishLaunching`.
+   additions from the platform guide: `buildOrThrow` (or `integrationError`)
+   surfaced to the developer, Android `getMissingPermissions` before
+   `startSharing`, `trySendFiles` with `tooLargeForBluetooth` handled as refusal
+   **and** failure, optional "waiting for Wi-Fi" UI, `alias ?? displayName`,
+   iOS build in `didFinishLaunching`.
 3. Hook it into the app:
    - start it after login and once permissions are granted;
    - expose neighbours, progress and received files to the UI;
@@ -137,29 +150,37 @@ Go through this checklist and tell the developer the result:
 - [ ] `provision` is called after login, guarded by `isProvisioned`, and its
       failure is handled without blocking the app.
 - [ ] The `sdkKey` is injected at build time and not committed.
+- [ ] Integration requirements: `buildOrThrow()` succeeds (or
+      `integrationError` is `nil`/`null` after `build()`) and a failure is
+      surfaced loudly in development, never swallowed.
 - [ ] iOS: the `serviceId` passed to the SDK matches `NSBonjourServices`
-      (`_<id>._tcp`; `_<id>._udp` too for `.multipeer` / `.both`). The
-      Bluetooth, Local Network and Bonjour keys are present, plus
-      `UIBackgroundModes` `bluetooth-central` + `bluetooth-peripheral` for a
-      Bluetooth transport.
+      (`_<id>._tcp`). `NSBluetoothAlwaysUsageDescription`,
+      `NSLocalNetworkUsageDescription` and `UIBackgroundModes`
+      `bluetooth-central` + `bluetooth-peripheral` are present.
 - [ ] iOS native: the SDK is built and its listeners registered in
       `application(_:didFinishLaunchingWithOptions:)` on every launch.
       Flutter: `build()` runs as early as possible in `main()`.
-- [ ] Transport: the one chosen in step 2b, identical on all the app's phones
-      of a platform (`NEARBY` and `BLE*` never see each other). iPhone ↔
-      Android needs a Bluetooth transport on **both** sides.
+- [ ] No `setOfflineTransport` / `offlineTransport:` (except a documented
+      mixed-version rollout), no `setCrossPlatformWifi` / `WifiSecretSealer`.
 - [ ] Sends use `trySendFiles` and handle every refusal, at least
-      `tooLargeForBluetooth` (compress under `maxFileBytes`, or tell the user).
+      `tooLargeForBluetooth` (compress under `maxFileBytes`, or tell the user),
+      and `TransferErrorReason.tooLargeForBluetooth` after the start. A large
+      send to a same-platform Bluetooth-only peer may show "waiting for Wi-Fi"
+      (`onOutgoingPendingPayload` / `outgoingPendingPayloads`).
+- [ ] Peer names shown as `alias ?? displayName` (Flutter `peer.label`).
       Per-recipient outcomes treat `failed` + `invitationRejected` as
       "rejected" (not `cancelled`). Switches over SDK enums keep a fallback
       branch (`@unknown default`, `else`, `default`).
-- [ ] Android background with a `BLE*` transport: a `connectedDevice`
-      foreground service started from a visible activity after permissions
-      (Flutter: also `keepSharingInBackground: true`), and the developer knows
-      to declare it in the Play Console (targetSdk 34+).
+- [ ] Android: `minSdk 26` (or `MinApiLevel` handled), a `connectedDevice`
+      foreground service declared (`HopcastService` or the app's own), started
+      from a visible activity after permissions for background operation
+      (Flutter: also `keepSharingInBackground: true`); the developer knows to
+      declare it in the Play Console (targetSdk 34+). No SDK permission removed
+      with `tools:node="remove"`.
 - [ ] Android (native and Flutter): core library desugaring and the META-INF
-      packaging excludes are configured, and runtime permissions are requested
-      before start. On API 33+ this includes `NEARBY_WIFI_DEVICES`.
+      packaging excludes are configured, and `getMissingPermissions()`
+      (Flutter `missingPermissions()` / `requestPermissions()`) are requested
+      before `startSharing`.
 - [ ] Android native: the Hopcast Maven repository is declared in
       `settings.gradle(.kts)` (or `allprojects`). Flutter: the plugin injects
       it; declare it yourself only under `FAIL_ON_PROJECT_REPOS`.
@@ -170,16 +191,14 @@ Go through this checklist and tell the developer the result:
 - [ ] No diagnostic artifact: no `fr.hopcast:sdk-hopcast-android-debug`, no
       `mavenLocal()` for `fr.hopcast`, no diagnostic `HopcastKit` build in an
       app meant for release.
-- [ ] Repeated sends to the same peer (Android `NEARBY`): the link is kept open
-      (`setAutoDisconnectAfterTransfer(false)` / Flutter
-      `build(autoDisconnectAfterTransfer: false)`), with no `disconnect` after
-      each transfer; disconnect only when the session ends.
 - [ ] Online / hybrid: `declareNeed` is not called while the app's own
       `sendFiles` to the same peer is running.
 - [ ] Android online / hybrid with push: `firebase-messaging` is a dependency
       of the app (directly, or through `firebase_messaging` in Flutter).
 - [ ] Flutter iOS: `platform :ios, '15.0'` in the Podfile and a Runner
-      deployment target of 15.0.
+      deployment target of 15.0 (Xcode 27 requires iOS 15+ anyway; iPadOS 27
+      requires the UIScene lifecycle). The plugin's early native build is on
+      (opt out only with `HopcastEarlyBuild = NO`); `release()` only on logout.
 - [ ] Listeners are attached **before** sharing starts (Flutter), or right after
       `build()` (native).
 - [ ] `endpointId`s are resolved fresh before each send and never persisted.
@@ -194,8 +213,8 @@ Go through this checklist and tell the developer the result:
 
 Then remind the developer:
 - Testing needs **two physical devices**. Test each pair the app supports:
-  iPhone ↔ iPhone, Android ↔ Android, and iPhone ↔ Android (Bluetooth
-  transport on both, files ≤ 256 KiB).
+  iPhone ↔ iPhone, Android ↔ Android, and iPhone ↔ Android (files ≤
+  256 KiB).
 - Wi-Fi and Bluetooth must be on.
 - The Bluetooth link is not encrypted and Wi-Fi Direct has no TLS: private
   content needs end-to-end encryption in the app (padding counts toward the
@@ -214,11 +233,13 @@ every call until `provision` has succeeded once.
   the SDK. Use `OnlineConfig()` / `const HopcastOnlineConfig()` without
   `brokerUrl`.
 - Do not strip, shrink, repackage or re-sign the shipped binaries.
-- Do not add `<uses-permission>` entries on Android. The SDK merges its own.
+- Do not add `<uses-permission>` entries on Android. The SDK merges its own;
+  never remove them with `tools:node="remove"` (`build()` reports them
+  missing), especially `FOREGROUND_SERVICE_CONNECTED_DEVICE`.
 - Do not use APIs that are not listed in the platform guides.
-- Do not enable the experimental Android access point → iPhone Wi-Fi
-  (`setCrossPlatformWifi` / `WifiSecretSealer`) unless the developer explicitly
-  asks for it; never in a production build.
+- Do not choose a transport (`setOfflineTransport` / `offlineTransport:`),
+  except the documented mixed-rollout escape hatch. Android access point →
+  iPhone Wi-Fi is not available.
 - Never ship an app linked to a diagnostic / `-debug` Hopcast artifact.
 - Do not hide refusals with automatic retries or silent fallbacks: surface
   them to the app's own policy.

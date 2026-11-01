@@ -1,8 +1,12 @@
 // Reference integration of the Hopcast Android SDK (native) — all three modes.
 // Written against fr.hopcast:sdk-hopcast-android 0.5.2 (compile-checked), whose
-// API 0.6.0 keeps unchanged; default transport NEARBY. For 0.6.0 also apply
-// platforms/android.md: setOfflineTransport(BLE_WIFI_DIRECT) to reach iPhones,
-// trySendFiles with refusal handling, connectedDevice foreground service.
+// API 0.6.0 keeps. For 0.6.0 (one automatic Bluetooth LE + Wi-Fi mode, no
+// transport to choose) also apply platforms/android.md: minSdk 26, a declared
+// connectedDevice foreground service, buildOrThrow() (or check
+// HopcastSDK.integrationError), getMissingPermissions() before startSharing,
+// trySendFiles + TOO_LARGE_FOR_BLUETOOTH handled as refusal and failure
+// (`else` branches on SDK enums), optional onOutgoingPendingPayload, and
+// peerInfo(id)?.alias ?: displayName. Never call setOfflineTransport.
 //
 // Copy into the host app (adapt the package) and the marked spots. One class
 // owns the SDK: build, provisioning, listeners, offline (manual) flow and
@@ -98,9 +102,8 @@ class HopcastManager(
             // must not wait for a prompt.
             .setAutoAcceptConnections(mode != Mode.OFFLINE_ONLY)
             .setIncomingTransferPolicy(IncomingTransferPolicy.MANUAL)
-            // Keep the D2D link open across sends: repeated sends to the same peer
-            // (photo after photo) skip the 13–16 s connection + Wi-Fi Direct upgrade.
-            // Close it with endSession() when the user is done with that peer.
+            // 0.5.2 / NEARBY only: keeps the link across sends. No effect in the
+            // 0.6.0 automatic mode (links are kept); safe to delete there.
             .setAutoDisconnectAfterTransfer(false)
         if (mode != Mode.OFFLINE_ONLY) {
             builder.setOnlineConfig(OnlineConfig())   // defaults only — the backend is SDK-owned

@@ -1,7 +1,7 @@
 # iOS (native) — HopcastKit setup
 
-Supports **offline, online and hybrid** modes. `HopcastKit` 0.6.0, iOS 14+,
-Xcode 15+, Swift 5.9. Module: `import HopcastKit`. Every entry point is static
+Supports **offline, online and hybrid** modes. `HopcastKit` 0.6.0, iOS 14+
+(Xcode 27 requires an app deployment target of iOS 15+), Xcode 15+, Swift 5.9. Module: `import HopcastKit`. Every entry point is static
 on the `HopcastSDK` facade. Transports, background and limits: `transports.md`.
 
 ## Step 1 — Add the binary package
@@ -19,9 +19,13 @@ XcodeGen/Tuist, and a plain `.xcodeproj`.
 The binary ships without doc comments. The API semantics are described in this
 skill, so rely on it rather than on Xcode quick help.
 
-## Step 2 — Info.plist
+## Step 2 — Info.plist (checked by `build()`)
 
-Replace `acmeshare` with the app's `serviceId`:
+All four items are **mandatory**: `build()` checks them and, if one is missing,
+does not start its engine and reports `HopcastSDK.integrationError`
+(`HopcastIntegrationError.missing: [IntegrationRequirement]`), or throws from
+`buildOrThrow()`. No silent fallback. Replace `acmeshare` with the app's
+`serviceId`:
 
 ```xml
 <key>NSLocalNetworkUsageDescription</key>
@@ -31,7 +35,6 @@ Replace `acmeshare` with the app's `serviceId`:
 <key>NSBonjourServices</key>
 <array>
     <string>_acmeshare._tcp</string>
-    <string>_acmeshare._udp</string>   <!-- only needed for .multipeer / .both -->
 </array>
 <key>UIBackgroundModes</key>
 <array>
@@ -40,12 +43,16 @@ Replace `acmeshare` with the app's `serviceId`:
 </array>
 ```
 
-| Key | Needed for |
+| Item | Reported as when missing |
 |---|---|
-| `NSBluetoothAlwaysUsageDescription` | Bluetooth transports. With it the default is `.networkAndBluetooth`; without it the SDK never touches CoreBluetooth and falls back to `.network` (Wi-Fi only, iPhone ↔ iPhone, foreground). |
-| `UIBackgroundModes` `bluetooth-central` + `bluetooth-peripheral` | Bluetooth in the background and CoreBluetooth state restoration (relaunch after a system termination). Info.plist keys: no entitlement needed. |
-| `NSLocalNetworkUsageDescription`, `NSBonjourServices` | Wi-Fi (Network.framework / AWDL) |
-| Entitlement `com.apple.developer.networking.HotspotConfiguration` | **only** the experimental Android access point (off by default, `transports.md`). Do not add it otherwise. |
+| `NSBluetoothAlwaysUsageDescription` (non-empty) | `.infoPlistKey("NSBluetoothAlwaysUsageDescription")` |
+| `UIBackgroundModes` `bluetooth-central` | `.backgroundMode("bluetooth-central")` |
+| `UIBackgroundModes` `bluetooth-peripheral` | `.backgroundMode("bluetooth-peripheral")` |
+| `NSLocalNetworkUsageDescription` (non-empty) | `.infoPlistKey("NSLocalNetworkUsageDescription")` |
+| `NSBonjourServices` `_<serviceId>._tcp` (`_udp` is not needed) | `.bonjourService("_<serviceId>._tcp")` |
+
+Background modes are Info.plist keys: no entitlement, no capability, a
+wildcard provisioning profile is enough. No other entitlement is needed.
 
 - **Always call `.setServiceId(...)` explicitly.** The default comes from the
   bundle id and will not match the plist.
@@ -56,8 +63,8 @@ Replace `acmeshare` with the app's `serviceId`:
   Network prompts on first use. Local notifications (for `PendingPayload`) are
   the app's job: ask `UNUserNotificationCenter` authorization in the foreground.
 - `HopcastSDK.requiredPermissions` lists the required plist keys.
-- Without `UIBackgroundModes`, or on `.network` / `.multipeer` / `.both`, the
-  SDK pauses in the background and resumes when the app becomes active.
+- A user who refuses Bluetooth is a runtime state, not an integration error:
+  the SDK keeps running and finds no peer.
 - Online push wake-ups optionally need the Push Notifications capability and
   Firebase. See `modes/online.md`.
 
@@ -77,7 +84,7 @@ all three modes. Then follow the mode guide in `modes/`.
 Order on iOS: **`provision` → `build()` → register listeners →
 `enable…Mode()`**.
 
-**Build at every launch (Bluetooth transports).** iOS may relaunch the app in
+**Build at every launch.** iOS may relaunch the app in
 the background for a Bluetooth event. Build the SDK and register the listeners
 in `application(_:didFinishLaunchingWithOptions:)` on **every** launch, before
 returning, or the event that woke the app is lost. SwiftUI: use
@@ -92,24 +99,43 @@ import UIKit
 import HopcastKit
 
 final class AppDelegate: NSObject, UIApplicationDelegate, PendingPayloadListener, TransferListener {
+    /// Surface this in development (e.g. an error screen); never swallow it.
+    var hopcastIntegrationError: HopcastIntegrationError?
+
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("hopcast", isDirectory: true)
         try? FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
-        HopcastSDK.builder(deviceId: storedDisplayName(), cacheDirectory: cache)   // ADAPT
-            .setServiceId("acmeshare")
-            // .setOfflineTransport(.networkAndBluetooth)  // default with NSBluetoothAlwaysUsageDescription
-            // .setBluetoothMaxFileBytes(262_144)          // default; 0 = never send files over Bluetooth
-            .setAutoAcceptConnections(true)
-            .build()
+        do {
+            try HopcastSDK.builder(deviceId: storedDisplayName(), cacheDirectory: cache)   // ADAPT
+                .setServiceId("acmeshare")
+                // .setBluetoothMaxFileBytes(262_144)   // default; 0 = never send files over Bluetooth
+                .setAutoAcceptConnections(true)
+                .buildOrThrow()
+        } catch let error as HopcastIntegrationError {
+            hopcastIntegrationError = error     // e.g. "missing: Info.plist: UIBackgroundModes must contain bluetooth-peripheral"
+            assertionFailure("Hopcast integration incomplete: \(error.missing)")
+            return true
+        } catch {}
         HopcastSDK.setPendingPayloadListener(self, tag: "app")
         HopcastSDK.setTransferListener(self, tag: "app")
         if HopcastSDK.isProvisioned { HopcastSDK.enableOfflineMode() }
         return true
     }
 
-    func onPendingPayload(_ pending: PendingPayload) { /* post a local notification */ }
+    func onPendingPayload(_ pending: PendingPayload) { /* receiver: post a local notification */ }
+
+    /// Sender (optional, default no-op): this send waits for Wi-Fi with that iPhone.
+    func onOutgoingPendingPayload(transferId: String, recipient: Neighbor, expiresAt: Date,
+                                  upgrade: PendingPayload.Upgrade) { /* show "waiting for Wi-Fi" */ }
+
+    func onTransferEvent(_ event: TransferEvent) {
+        if case .transferFailed(let id, false, .tooLargeForBluetooth, let peer) = event {
+            // discovered after the start (Android peer, Wi-Fi off or lost): shrink or give up
+            print("\(id) too large for Bluetooth with \(peer.displayName)")
+        }
+    }
 }
 ```
 
@@ -121,8 +147,9 @@ func send(_ file: URL, to peer: Neighbor) {
     case .started(let transferId):
         print("started \(transferId)")              // outcome per recipient on TransferListener
     case .refused(.tooLargeForBluetooth):
+        // Android peer (no Wi-Fi between iPhone and Android), or Wi-Fi impossible
         let cap = HopcastSDK.peerInfo(endpointId: peer.endpointId)?.maxFileBytes ?? 262_144
-        print("shrink below \(cap) bytes, or wait for Wi-Fi")   // the app decides
+        print("shrink below \(cap) bytes, or do not send")   // the app decides
     case .refused(let reason):
         print("not sent: \(reason)")                // notReady, sourceUnreadable, noConnectedRecipient
     @unknown default:
@@ -131,8 +158,12 @@ func send(_ file: URL, to peer: Neighbor) {
 }
 ```
 
-On Bluetooth transports neighbours are linked automatically; on `.network` /
-`.multipeer` connect first (`inviteNeighbors`, see `modes/offline.md`).
+Before sending media, `peerInfo(endpointId:)` tells the app what will happen:
+`maxFileBytes` (cap now; `nil` = Wi-Fi open) and `canUpgradeToWifi` (`true` =
+a larger send waits for Wi-Fi; `false` = refused). Show
+`peerInfo(endpointId:)?.alias ?? neighbor.displayName` (in online / hybrid mode
+the advertised name is the backend device id). The legacy `sendFiles` above the
+cap returns an id, then `.failed` + `transferFailed(.tooLargeForBluetooth)`.
 
 **Swift 6 language mode**: the listener protocols carry no actor annotation;
 declare main-actor conformances `@preconcurrency` (e.g.
@@ -168,17 +199,19 @@ static func builder(deviceId: String, cacheDirectory: URL) -> Builder
 //   setAutoAcceptConnections(_ enabled: Bool)   default false; set true for online/hybrid
 //   setAutoAcceptTransfers(_ enabled: Bool)     default false (offline flow only)
 //   setOnlineConfig(_ config: OnlineConfig)     REQUIRED for .onlineOnly/.hybrid — use OnlineConfig()
-//   setOfflineTransport(_ t: OfflineTransport)  0.6.0; default .networkAndBluetooth (Bluetooth key) else .network
 //   setBluetoothMaxFileBytes(_ bytes: Int)      0.6.0; default 262_144, clamped 0…2_097_152
 //   setBackgroundWifiUpgrade(_ enabled: Bool)   0.6.0; default true (~25 s Wi-Fi window on a Bluetooth wake)
-//   setCrossPlatformWifi(_ s: WifiSecretSealer?) 0.6.0 EXPERIMENTAL; nil = off (default). Do not use in production
-//   build()
+//   setOfflineTransport(_:)                     DEPRECATED: migration escape hatch only (migration-0.6.0.md)
+//   build()                                     missing requirements → no engine + integrationError
+//   buildOrThrow() throws                       0.6.0; throws HopcastIntegrationError
+static var integrationError: HopcastIntegrationError?   // 0.6.0; nil = integration complete
 static var mode: Mode
-static var offlineTransport: OfflineTransport?   // 0.6.0: transport actually in use
+static var offlineTransport: OfflineTransport?   // 0.6.0: read-only diagnostics
 static var requiredPermissions: [String]
 static func release()
 
-enum OfflineTransport { case networkAndBluetooth, bluetooth, network, multipeer, both }
+struct HopcastIntegrationError: Error { let missing: [IntegrationRequirement] }
+enum IntegrationRequirement { case infoPlistKey(String), backgroundMode(String), bonjourService(String) }
 ```
 Use `OnlineConfig()` with its default values. Do not override `brokerUrl`
 unless Hopcast support explicitly asks for it.
@@ -198,7 +231,7 @@ static func inviteNeighbors(endpointIds: [String])
 static func acceptInvitation(endpointId: String)
 static func rejectInvitation(endpointId: String)
 @discardableResult static func trySendFiles(endpointIds: [String], files: [URL], metadata: Data? = nil) -> SendFilesResult   // 0.6.0
-@discardableResult static func sendFiles(endpointIds: [String], files: [URL], metadata: Data? = nil) -> String?          // nil on any refusal
+@discardableResult static func sendFiles(endpointIds: [String], files: [URL], metadata: Data? = nil) -> String?          // too large for Bluetooth: id + failed events
 static func acceptTransfer(transferId: String)
 static func rejectTransfer(transferId: String)
 static func cancelTransfer(transferId: String)   // any sender-side state; then only `.cancelled` per recipient
@@ -226,7 +259,8 @@ static func setTransferListener(_ l: TransferListener, tag: String);      static
 static func setOnlineEventListener(_ l: OnlineEventListener, tag: String); static func removeOnlineEventListener(tag: String)
 // 0.6.0
 static func setPeerLinksListener(_ l: PeerLinksListener, tag: String)              // onPeerLinksChanged(_ info: PeerInfo)
-static func setPendingPayloadListener(_ l: PendingPayloadListener, tag: String)    // onPendingPayload(_ p: PendingPayload)
+static func setPendingPayloadListener(_ l: PendingPayloadListener, tag: String)    // onPendingPayload(_:) receiver;
+                                                                                   // onOutgoingPendingPayload(transferId:recipient:expiresAt:upgrade:) sender, default no-op
 static func setOnAppBytesReceivedListener(_ l: OnAppBytesReceivedListener, tag: String)  // onAppBytesReceived(from:bytes:)
 static func removeOnAppBytesReceivedListener(tag: String)
 // (setAppBytesListener / removeAppBytesListener: deprecated aliases from 0.6.0 development builds)
@@ -256,14 +290,16 @@ enum InfraType: String { case d2d, wifi, cellular, stored }
 enum ConnectionState { case discovering, initiated, onHold, established, rejected, disconnected }
 enum TransferState { case idle, invited, accepted, inProgress, finished, cancelled, failed }
 enum TransferErrorReason { case peerDisconnected, invitationRejected, sourceUnreadable, storageFailure,
-                                payloadFailure, cancelled, connectionTimeout /* 0.6.0 */, backendError,
+                                payloadFailure, cancelled, connectionTimeout /* 0.6.0 */,
+                                tooLargeForBluetooth /* 0.6.0 rc2 */, backendError,
                                 controlChannelError, unknown }   // always add `@unknown default`
 // 0.6.0
 enum SendFilesResult { case started(transferId: String), refused(SendRefusalReason) }   // + var transferId: String?
 enum SendRefusalReason { case notReady, sourceUnreadable, noConnectedRecipient, tooLargeForBluetooth }
 struct PeerInfo { neighbor: Neighbor; platform: PeerPlatform /* .ios/.android/.unknown */;
                   links: Set<PeerLink> /* .wifi/.bluetooth */; wifiCapabilities: Set<String>;
-                  maxFileBytes: Int64? /* nil = no limit */; isForeground: Bool }
+                  maxFileBytes: Int64? /* nil = no limit */; canUpgradeToWifi: Bool;
+                  isForeground: Bool; alias: String? /* show alias ?? neighbor.displayName */ }
 struct PendingPayload { transferId; sender; totalBytes; fileCount; mimeType; customMetadata;
                         preferredWifi; expiresAt: Date; upgrade /* inProgress/deferredUntilForeground/unavailable */ }
 enum TransferEvent {
@@ -290,5 +326,7 @@ struct TransferInvitation { let transferId: String; let sender: Neighbor; let fi
   `HopcastDiagnosticLogs = true`). Never ship or archive an app linked to it.
 - A force-quit app (swiped away) is not relaunched by Bluetooth until the user
   opens it again.
-- Testing needs **two physical iPhones** (plus an Android phone on
-  `BLE_WIFI_DIRECT` for cross-platform tests).
+- Testing needs **two physical iPhones** (plus an Android phone on 0.6.0 for
+  cross-platform tests).
+- Xcode 27 notes seen on partner apps: deployment target iOS 15+; some
+  third-party packages may fail to build (not Hopcast-related).

@@ -1,6 +1,6 @@
 # Getting the Hopcast SDK and the SDK key
 
-> **Release status — 0.6.0 is a release candidate (rc1, 2026-11-01), not
+> **Release status — 0.6.0 is a release candidate (rc2, 2026-11-01), not
 > published yet.** <!-- flip-at-0.6.0-publication -->
 > The coordinates below are the ones 0.6.0 will use once published: iOS tag
 > `0.6.0` + GitHub Release asset on `Hopcast/hopcast-sdk-ios`, Maven version
@@ -10,7 +10,7 @@
 > If a `0.6.0` resolution fails, tell the developer it is not published yet,
 > and ask whether to wait or to integrate the latest published versions (same
 > sources, previous version numbers; none of the 0.6.0-only APIs —
-> transports, `trySendFiles`, `peerInfo`, `sendBytes` on iOS — exist there).
+> `buildOrThrow`, `integrationError`, `trySendFiles`, `peerInfo`, `sendBytes` on iOS — exist there).
 > Never point the app at a local build, `mavenLocal()` or a private repository.
 
 ## Access model: the key is the gate

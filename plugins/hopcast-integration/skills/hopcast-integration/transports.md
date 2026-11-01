@@ -14,66 +14,58 @@ These are **app decisions**, so the integration must implement them:
 - compress / downscale a media file under the Bluetooth cap, send a thumbnail,
   or give up;
 - wait for Wi-Fi, send to fewer recipients, or retry later;
-- choose the transport (and switch all the app's phones together);
+- show "waiting for Wi-Fi" while a large send waits for its channel;
 - cancel the remaining copies of a message once it is acknowledged.
 
 Never add retry loops or silent fallbacks that hide a refusal from the app's
 logic.
 
-## Transports
+## Transports: one automatic mode
 
-Chosen at build time. Two peers only talk over a transport **both** enable.
+There is **nothing to choose**. Every 0.6.0 SDK runs one automatic mode:
 
-| Goal | iOS `OfflineTransport` | Android `OfflineTransport` | Flutter `HopcastOfflineTransport` |
-|---|---|---|---|
-| Bluetooth LE + peer-to-peer Wi-Fi (**recommended to reach the other platform**) | `.networkAndBluetooth` | `BLE_WIFI_DIRECT` | `bluetoothAndWifi` |
-| Bluetooth LE only (files ≤ cap) | `.bluetooth` | `BLE` | `bluetooth` |
-| Bluetooth LE + Wi-Fi Aware | — | `BLE_WIFI_AWARE` | `androidBleWifiAware` |
-| Wi-Fi only, same platform | `.network` (Network.framework / AWDL, TLS-PSK) | `NEARBY` (Google Nearby) | `iosNetwork` / `androidNearby` |
-| Legacy MultipeerConnectivity (0.4.1 iPhones) | `.multipeer`, `.both` (Network.framework then MPC after ~10 s) | — | `iosMultipeer`, `iosNetworkAndMultipeer` |
+- **Bluetooth LE** for discovery, wake-up, messages (`sendBytes`) and small
+  files (≤ the Bluetooth cap);
+- a **silent switch to peer-to-peer Wi-Fi** for large files between phones of
+  the same platform: iPhone ↔ iPhone over Network.framework / AWDL (TLS-PSK),
+  Android ↔ Android over Wi-Fi Direct (API 29+, no system dialog; Wi-Fi Aware
+  as fallback).
 
-**Defaults (differ on purpose):**
-- **iOS**: `.networkAndBluetooth` when the app declares
-  `NSBluetoothAlwaysUsageDescription`, otherwise `.network`. Without the key the
-  SDK never touches CoreBluetooth (that would crash the app). The skill's
-  Info.plist always declares the key, so **iOS apps get Bluetooth by default**.
-- **Android**: `NEARBY`, exactly the 0.5.2 behaviour. `NEARBY` **never sees
-  iPhones**. Bluetooth transports need API 26+ (below, the SDK falls back to
-  `NEARBY` with a warning); Wi-Fi Direct without a system dialog needs API 29+.
-- **Flutter**: `offlineTransport: null` keeps each native default. A
-  platform-specific value (e.g. `androidNearby`) keeps the other platform's
-  default.
-- Read the transport actually in use after fallbacks: `HopcastSDK.offlineTransport`
-  (iOS, Android), `await offlineTransport()` (Flutter).
+Do not call `setOfflineTransport` (iOS, Android) or pass `offlineTransport:`
+(Flutter): they are **deprecated** and only exist as a migration escape hatch
+for a mixed rollout with older phones (`migration-0.6.0.md`).
+`HopcastSDK.offlineTransport` / Flutter `offlineTransport()` remain as
+read-only diagnostics.
 
 **What crosses platforms:**
 
 | Pair | Discovery, `sendBytes`, files ≤ cap | Larger files |
 |---|---|---|
-| iPhone ↔ iPhone | Bluetooth or Wi-Fi | Network.framework (AWDL), the peer is woken over Bluetooth first |
-| Android ↔ Android | Bluetooth (`BLE*`) or Nearby | Wi-Fi Direct / Aware (`BLE*`), or Nearby |
-| iPhone ↔ Android | **Bluetooth only** (both on a `BLE*` / Bluetooth transport) | **Refused** with `tooLargeForBluetooth` (no shared Wi-Fi by default) |
+| iPhone ↔ iPhone | Bluetooth, or Wi-Fi when a channel is open | Network.framework (AWDL): the send **waits for Wi-Fi**, the peer is woken over Bluetooth first |
+| Android ↔ Android | Bluetooth, or Wi-Fi when a channel is open | Wi-Fi Direct / Aware: the send **waits for Wi-Fi** (both sides Wi-Fi on, API 29+); otherwise refused |
+| iPhone ↔ Android | **Bluetooth only** | **Refused / failed** with `tooLargeForBluetooth`: there is no Wi-Fi between iPhone and Android |
 
 Rules:
-- A `NEARBY` phone and a `BLE*` phone never see each other: switch **all** the
-  app's Android phones together (same `serviceId`).
-- **iOS 0.4.1 interop caveat.** 0.4.1 always used MultipeerConnectivity. A
-  0.6.0 iPhone on `.networkAndBluetooth` / `.network` does **not** see a 0.4.1
-  iPhone. During a mixed-version rollout pin `.setOfflineTransport(.both)` (or
-  `.multipeer`); Flutter: `iosNetworkAndMultipeer` (or `iosMultipeer`). Remove
-  the pin once every phone runs 0.6.0 (`.both` has no Bluetooth: no background,
-  no Android interop).
-- Interop between iPhone and Android is documented for the **offline flow**
-  (discovery, messages, files ≤ cap). For online (cloud-orchestrated) delivery
-  across platforms, do not promise it: ask Hopcast.
-- Android Nearby-only features are unavailable on `BLE*` transports: auto-sync
-  (`ContentProvider`), `setTransferWatchdog`, bulk-send events
-  (`BulkSendStarted` / `BulkSendFinished`), telemetry, `setAutoDisconnectAfterTransfer`.
-  `peerInfo` returns `null` on `NEARBY`.
+- iPhone ↔ Android: files are capped at the Bluetooth cap (256 KiB by
+  default, end-to-end padding counts). The app is told through
+  `peerInfo.maxFileBytes` + `canUpgradeToWifi == false`, a
+  `refused(tooLargeForBluetooth)` from `trySendFiles`, or
+  `TransferErrorReason.tooLargeForBluetooth` after the start (also for the
+  legacy `sendFiles`). **The app decides**: compress, send a thumbnail, or skip.
+- Same platform, peer reachable only over Bluetooth: a large send is
+  `started` and **waits for Wi-Fi**; the sender is told through
+  `PendingPayloadListener.onOutgoingPendingPayload` (Flutter
+  `outgoingPendingPayloads`). Show "waiting for Wi-Fi".
+- A 0.6.0 phone does **not** see a 0.4.1 iPhone (MultipeerConnectivity) nor a
+  0.5.2 Android phone (Nearby). Mixed-version rollouts: `migration-0.6.0.md`.
+- Online / hybrid: the logic is unchanged; the device-to-device leg uses the
+  same automatic engine. A server-instructed iPhone ↔ Android transfer above the
+  Bluetooth cap fails with `tooLargeForBluetooth`.
+- There is no Android access point → iPhone Wi-Fi in the public API.
 
 ## Behaviour by app state
 
-### iPhone (`.networkAndBluetooth` / `.bluetooth`)
+### iPhone
 
 | App state | Bluetooth (discovery, links, `sendBytes`, files ≤ cap) | Peer-to-peer Wi-Fi | Large incoming file |
 |---|---|---|---|
@@ -87,17 +79,16 @@ build the SDK and register listeners in
 `application(_:didFinishLaunchingWithOptions:)` on **every** launch, before
 returning (SwiftUI: `UIApplicationDelegateAdaptor`). Timers do not run while
 suspended: resend unacknowledged app messages in `onPeerLinksChanged` / on
-return to foreground, never only on a timer. `.network` / `.multipeer` / `.both`
-pause in the background.
+return to foreground, never only on a timer.
 
-### Android (`BLE*` transports)
+### Android
 
 | App state | Bluetooth | Wi-Fi Direct / Aware (large files) |
 |---|---|---|
 | Foreground | yes | yes (Wi-Fi on) |
 | Background with a `connectedDevice` foreground service running | **yes**, Doze included | yes: a `pending` is answered `upgrading` and the group is joined (Doze: designed for, not yet measured) |
 | Background without foreground service | not guaranteed (scan stopped, process killed) | not guaranteed |
-| Wi-Fi off | yes | no: `pending` answered `unavailable`, sender fails with `payloadFailure` |
+| Wi-Fi off | yes | no: `pending` answered `unavailable`, sender fails with `tooLargeForBluetooth` |
 | Task swiped from recents | `HopcastService` stops itself: nothing until the app is opened again | no |
 | Process killed / reboot | nothing until the app starts again | no |
 
@@ -116,7 +107,7 @@ Requirements: runtime permissions granted, then a foreground service of type
 | `sendBytes` | ≤ 24 000 bytes per call (`kHopcastMaxAppBytes`) |
 | Bluetooth links | 8 simultaneous; Android: one Wi-Fi Direct group at a time |
 | `pending` (Bluetooth wake) | lives 10 min, then `connectionTimeout`; `customMetadata` > 2 048 bytes is not carried by the `pending` (it still arrives with the invitation) |
-| Progress watchdog (Bluetooth transports) | 10 s without progress → `payloadFailure` |
+| Progress watchdog (Bluetooth) | 10 s without progress → `payloadFailure` |
 
 Security and identifiers:
 - **The Bluetooth link is not encrypted** (protocol v1). Network.framework uses
@@ -135,8 +126,8 @@ route is decided per recipient **before** anything is created:
 |---|---|
 | Wi-Fi channel open | `started`, files over Wi-Fi |
 | Bluetooth only, total ≤ `maxFileBytes` | `started`, over Bluetooth |
-| Bluetooth only, total > cap, a Wi-Fi technology is shared (same platform) | `started`; a `pending` wakes the peer, the invitation leaves over Wi-Fi when it comes up (state stays `invited`; `connectionTimeout` after 10 min) |
-| Bluetooth only, total > cap, no shared Wi-Fi (**iPhone ↔ Android**) | **`refused(tooLargeForBluetooth)`**. One such recipient refuses the whole call |
+| Bluetooth only, total > cap, `canUpgradeToWifi` (same platform) | `started`; a `pending` wakes the peer, the sender gets `onOutgoingPendingPayload`, the invitation leaves over Wi-Fi when it comes up (state stays `invited`; `connectionTimeout` after 10 min) |
+| Bluetooth only, total > cap, no Wi-Fi possible (**iPhone ↔ Android**, Wi-Fi off, Android API < 29) | **`refused(tooLargeForBluetooth)`**. One such recipient refuses the whole call |
 | Not connected | `refused(noConnectedRecipient)` |
 | SDK not provisioned / not built | `refused(notReady)` |
 | No readable file | `refused(sourceUnreadable)` |
@@ -146,23 +137,28 @@ route is decided per recipient **before** anything is created:
   `transferFailed(reason)`. Flutter: `stateChanged` events
   (`HopcastTransferState`) + `transferFailed.errorReason`.
 - `refused(reason)`: nothing was created, nothing left the device, **no event
-  follows**. `sendFiles` behaves the same and returns `nil`/`null`.
+  follows**. The legacy `sendFiles` instead returns an id, then `failed` +
+  `transferFailed(tooLargeForBluetooth)` per recipient.
+- After the start (recipient's Wi-Fi off, Wi-Fi lost before the file left),
+  a too-large send fails with `transferFailed(tooLargeForBluetooth)`. Handle it
+  in **both** places: refusal and failure.
 - Read `peerInfo(endpointId).maxFileBytes` (Flutter: `peer.info?.maxFileBytes`,
-  `info.fits(totalBytes)`) **before** sending media, and get the same answer as
-  a typed refusal if you don't.
+  `info.fits(totalBytes)`, `info.wouldBeRefused(totalBytes)`) and
+  `canUpgradeToWifi` **before** sending media, and get the same answer as a
+  typed refusal if you don't.
 - Keep a fallback branch on every switch over SDK enums (Swift
   `@unknown default`, Kotlin `when` covering `TOO_LARGE_FOR_BLUETOOTH` or an
   `else`, Dart `default`).
 
 Typed failure reasons (`TransferErrorReason` / `HopcastTransferErrorReason`):
 `peerDisconnected`, `invitationRejected`, `sourceUnreadable` (file vanished
-after start), `storageFailure`, `payloadFailure` (link failure, receiver had no
-Wi-Fi, or 10 s watchdog), `cancelled`, `connectionTimeout` (a `pending` never
-got its Wi-Fi channel; Android Nearby: bulk peer never connected), `stalled`
-(Android Nearby watchdog), `backendError`, `controlChannelError`, `unknown`.
+after start), `storageFailure`, `payloadFailure` (link failure or 10 s
+watchdog), `tooLargeForBluetooth` (no Wi-Fi possible with that peer after the
+start), `cancelled`, `connectionTimeout` (a `pending` never got its Wi-Fi
+channel), `stalled` (Android), `backendError`, `controlChannelError`, `unknown`.
 Kotlin spells them `UPPER_SNAKE`.
 
-**Behaviour change on every transport:** a recipient that rejects the
+**Behaviour change:** a recipient that rejects the
 invitation now ends in `failed` + `transferFailed(invitationRejected)` (before:
 `cancelled`), and a recipient leaving mid-send always gets `failed` +
 `transferFailed(peerDisconnected)`. UI code that read "cancelled" as
@@ -217,31 +213,10 @@ func onReceipt(messageId: String, file: URL) {
   permission in the foreground). The regular invitation (same `transferId`)
   follows over Wi-Fi.
 - `peerInfo(endpointId)` → `PeerInfo { neighbor, platform, links,
-  wifiCapabilities, maxFileBytes, isForeground }`, changes on
-  `PeerLinksListener.onPeerLinksChanged` (Flutter: the `peers` stream of
-  `HopcastPeer`).
-
-## Experimental: Android access point → iPhone (off by default)
-
-Large files between an Android phone and an iPhone over the Android phone's
-Wi-Fi Direct group, joined by the iPhone with `NEHotspotConfiguration`.
-
-- **Off in 0.6.0.** Enabled only when the app passes a non-nil
-  `WifiSecretSealer` to `setCrossPlatformWifi(…)` on **both** sides. Without it,
-  `wifi:ap` is never advertised, chosen, offered or accepted.
-- The app's sealer encrypts the SSID / passphrase that travel over Bluetooth
-  (called off the main thread); returning `nil` refuses the offer.
-- iOS needs the `com.apple.developer.networking.HotspotConfiguration`
-  entitlement, the user's system "Join" alert, and the iPhone app in the
-  foreground. Android: `BLE_WIFI_DIRECT` / `BLE_WIFI_AWARE`, API 29+.
-- Flutter: **not exposed in Dart**. Native-only hook, set before the Dart
-  `build()`: `HopcastPlugin.experimentalWifiSecretSealer` (iOS, in
-  `didFinishLaunching`) / `fr.hopcast.flutter.HopcastBridge.experimentalWifiSecretSealer`
-  (Android, `Application.onCreate` / `MainActivity.onCreate`).
-- Behaviour and wire format may change in a minor release. **Do not enable it
-  in production builds** and do not propose it unless the developer asks for
-  large files between iPhone and Android; the default answer is "compress under
-  the cap or refuse".
+  wifiCapabilities, maxFileBytes, canUpgradeToWifi, isForeground, alias }`,
+  changes on `PeerLinksListener.onPeerLinksChanged` (Flutter: the `peers`
+  stream of `HopcastPeer`). Show `alias ?? displayName` (Flutter `peer.label`):
+  in online / hybrid mode `displayName` is a backend id.
 
 ## Release vs diagnostic artifacts
 

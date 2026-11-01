@@ -1,8 +1,11 @@
 // Reference integration of HopcastKit (native iOS) — all three modes.
 // Written against the 0.4.1 API, which 0.6.0 keeps unchanged (compile-checked on
-// 0.4.1). For 0.6.0 also apply platforms/ios.md: build + listeners in
-// application(_:didFinishLaunchingWithOptions:) on every launch, UIBackgroundModes,
-// and trySendFiles with refusal handling (tooLargeForBluetooth).
+// 0.4.1). For 0.6.0 also apply platforms/ios.md: the four Info.plist items,
+// buildOrThrow() (or check HopcastSDK.integrationError) + listeners in
+// application(_:didFinishLaunchingWithOptions:) on every launch, trySendFiles
+// with tooLargeForBluetooth handled as refusal and failure (@unknown default),
+// optional onOutgoingPendingPayload, peerInfo(...)?.alias ?? displayName.
+// Never call setOfflineTransport.
 //
 // Copy into the host app and adapt the marked spots. One class owns the SDK:
 // provisioning, build, listeners, offline (manual) flow and online inventory.
@@ -19,7 +22,7 @@ final class HopcastManager: ObservableObject {
 
     // MARK: Configuration — ADAPT
 
-    /// Discovery namespace. Must match NSBonjourServices (`_<id>._tcp` / `_<id>._udp`).
+    /// Discovery namespace. Must match NSBonjourServices (`_<id>._tcp`).
     /// Lowercase a-z, 0-9, '-', max 15 chars.
     static let serviceId = "acmeshare"
 

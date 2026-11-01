@@ -16,11 +16,14 @@ device without any user interaction. Transfers are always auto-accepted.
   `<getApplicationSupportDirectory()>/hopcast_inbox` (`path_provider`).
 - **Both devices** need online mode enabled, the app in the foreground (unless
   push wake-ups are wired), and to be within D2D range.
-- **0.6.0**: the online API is unchanged. The D2D legs use the offline
-  transport chosen at build time (`transports.md`). Online delivery between an
-  iPhone and an Android phone is not documented: do not promise it, ask
-  Hopcast. Contents above the Bluetooth cap need a peer-to-peer Wi-Fi link
-  (same platform).
+- **0.6.0**: the online logic and API are unchanged. The D2D legs use the
+  automatic offline engine (Bluetooth LE + peer-to-peer Wi-Fi, `transports.md`).
+  A server-instructed iPhone ↔ Android transfer above the Bluetooth cap
+  (256 KiB by default) **fails with `tooLargeForBluetooth`**: there is no Wi-Fi
+  between iPhone and Android. Contents above the cap need two phones of the
+  same platform.
+- The name peers advertise in online / hybrid mode is the backend device id:
+  show `peerInfo(endpointId)?.alias ?? displayName` (Flutter `peer.label`).
 
 ## Sequence
 
@@ -69,9 +72,8 @@ Order per platform (see the platform guides):
    in the SDK's queue and reuses the open link when it is free.
 8. **Do not `declareNeed` while one of your own `sendFiles` to the peer that
    would serve it is still running.** Wait for the end of that transfer
-   (Flutter: `bulkFinished`, or the last sender-side `fileCompleted` for an
-   Android send over a kept link, as `examples/flutter/hopcast_service.dart`
-   tracks; Android: `TRANSFER_FINISHED` / `BulkSendFinished`; iOS: `.finished`). Android 0.5.2 serializes and reuses the
+   (the recipient's terminal state: Flutter `stateChanged`, legacy
+   `sendFiles`: `bulkFinished`; Android: `TRANSFER_FINISHED`; iOS: `.finished`). Android 0.5.2 serializes and reuses the
    connection, but the overlap failed with 0.5.1 (`CONNECTION_REJECTED`,
    `PAYLOAD_FAILURE`, `PEER_DISCONNECTED`). Android native can check
    `HopcastSDK.isTransferInProgress(endpointId)` / `activeTransfers` first;

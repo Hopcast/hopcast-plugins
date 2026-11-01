@@ -23,11 +23,18 @@ Before Claude Code 2.1.275, use two commands instead:
 Then ask, for example: *"Integrate Hopcast into this app in offline mode"*.
 
 All three modes (offline, online, hybrid) are covered on every platform. SDK
-versions targeted by the current skill (v1.3.0): `hopcast_flutter` 0.6.0, iOS
+versions targeted by the current skill (v1.4.0): `hopcast_flutter` 0.6.0, iOS
 `HopcastKit` 0.6.0, Android `fr.hopcast:sdk-hopcast-android` 0.6.0, plus
-migration checklists from 0.4.1 / 0.5.2.
+migration checklists from 0.4.1 / 0.5.2 / 0.6.0-rc1, validated on partner apps.
 
-> **0.6.0 is a release candidate (rc1), not published yet.** <!-- flip-at-0.6.0-publication -->
+What the skill covers in 0.6.0: one automatic Bluetooth LE + peer-to-peer
+Wi-Fi mode (no transport to choose), integration requirements checked at build
+(`buildOrThrow` / `integrationError`), iPhone ↔ Android over Bluetooth only
+(256 KiB per send, `tooLargeForBluetooth`), "waiting for Wi-Fi" for large
+same-platform sends, background operation, and "the SDK proposes, the app
+decides".
+
+> **0.6.0 is a release candidate (rc2), not published yet.** <!-- flip-at-0.6.0-publication -->
 > Until it is, the skill tells the agent that `0.6.0` will not resolve and
 > offers the latest published versions (iOS 0.4.1, Android 0.5.2, Flutter
 > 0.4.1) instead.
@@ -77,7 +84,7 @@ Release checklist:
 
 The `examples/` sources are compile-checked against the real SDKs (`flutter
 analyze`, `xcodebuild`, Gradle). Re-check them after every SDK API change. As
-of v1.3.0 they were last checked against iOS 0.4.1 / Android 0.5.2 / Flutter
+of v1.4.0 they were last checked against iOS 0.4.1 / Android 0.5.2 / Flutter
 0.4.1 (APIs kept by 0.6.0); re-run the checks against the published 0.6.0.
 
 ---
@@ -99,19 +106,26 @@ Avant Claude Code 2.1.275 : `/plugin marketplace add Hopcast/hopcast-plugins`
 puis `/plugin install hopcast-integration@hopcast`. Demandez ensuite par exemple :
 *« Intègre Hopcast dans cette app en mode hors ligne »*.
 
-Versions ciblées (skill v1.3.0) : `hopcast_flutter` 0.6.0, iOS `HopcastKit`
+Versions ciblées (skill v1.4.0) : `hopcast_flutter` 0.6.0, iOS `HopcastKit`
 0.6.0, Android `fr.hopcast:sdk-hopcast-android` 0.6.0, avec des listes de
-migration depuis 0.4.1 / 0.5.2.
+migration depuis 0.4.1 / 0.5.2 / 0.6.0-rc1, validées sur des apps partenaires.
 
-> **La 0.6.0 est une release candidate (rc1), pas encore publiée.** <!-- flip-at-0.6.0-publication -->
+> **La 0.6.0 est une release candidate (rc2), pas encore publiée.** <!-- flip-at-0.6.0-publication -->
 > En attendant, la skill indique à l'agent que `0.6.0` ne se résoudra pas et
 > propose les dernières versions publiées (iOS 0.4.1, Android 0.5.2,
 > Flutter 0.4.1).
 
 Ce que la skill couvre en 0.6.0 :
-- **Transports** : Bluetooth LE + Network.framework sur iOS (défaut avec
-  `NSBluetoothAlwaysUsageDescription`), Bluetooth LE + Wi-Fi Direct / Aware ou
-  Nearby (défaut) sur Android ; iPhone ↔ Android en Bluetooth uniquement.
+- **Un seul mode automatique, aucun transport à choisir** : Bluetooth LE pour
+  la découverte, le réveil, les messages et les petits fichiers ; bascule
+  silencieuse en Wi-Fi pair à pair pour les gros fichiers entre téléphones de
+  même plateforme (iOS Network.framework / AWDL, Android Wi-Fi Direct / Aware) ;
+  iPhone ↔ Android en Bluetooth uniquement. `setOfflineTransport` /
+  `offlineTransport` sont dépréciés (migration seulement).
+- **Prérequis vérifiés au build** : s'il en manque, le moteur ne démarre pas et
+  `integrationError` / `buildOrThrow` les nomment (iOS : 4 éléments
+  `Info.plist` ; Android : API ≥ 26, permissions fusionnées, service
+  `connectedDevice`).
 - **Arrière-plan** : modes d'arrière-plan Bluetooth et construction du SDK dans
   `didFinishLaunching` sur iOS ; service de premier plan `connectedDevice`
   (à déclarer dans la Play Console) sur Android.
@@ -119,9 +133,10 @@ Ce que la skill couvre en 0.6.0 :
   bout en bout compte), lien Bluetooth non chiffré, Wi-Fi Direct sans TLS,
   identifiant constructeur de test `0xFFFF`.
 - **Le SDK propose, l'app décide** : `trySendFiles` et ses refus typés
-  (`tooLargeForBluetooth`…), `cancelTransfer`, raisons d'échec typées ; l'app
-  compresse, choisit le transport et annule les copies périmées.
-- Le Wi-Fi expérimental point d'accès Android → iPhone reste **désactivé** ;
+  (`tooLargeForBluetooth`…), `canUpgradeToWifi`, `alias`, attente du Wi-Fi
+  signalée à l'émetteur, `cancelTransfer`, raisons d'échec typées ; l'app
+  compresse, affiche « en attente du Wi-Fi » et annule les copies périmées.
+- Le Wi-Fi point d'accès Android → iPhone n'existe plus dans l'API publique ;
   ne jamais livrer d'artefact de diagnostic (`-debug`).
 
 Pour les autres agents (Cursor, Codex, Copilot, Gemini CLI…), copiez le dossier

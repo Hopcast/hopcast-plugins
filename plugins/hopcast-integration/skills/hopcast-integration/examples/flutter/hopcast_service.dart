@@ -1,8 +1,11 @@
 // Reference integration of hopcast_flutter — offline, online and hybrid.
 // Written against the 0.4.1 Dart API (analyzer-clean on 0.4.1), which 0.6.0
 // keeps. With 0.6.0, `sendFiles` and `HopcastTransferOutcome.reason` are
-// deprecated (analyzer infos): prefer `trySendFiles` + `errorReason`, and add the
-// 0.6.0 build options (offlineTransport…) — see platforms/flutter.md.
+// deprecated (analyzer infos): prefer `trySendFiles` + `errorReason`. For 0.6.0
+// also apply platforms/flutter.md: buildOrThrow() (or integrationError()) with an
+// error screen, missingPermissions()/requestPermissions(), tooLargeForBluetooth
+// as refusal and failure, optional outgoingPendingPayloads, peer.label, Android
+// minSdk 26 + connectedDevice service. Never pass offlineTransport.
 //
 // Copy this file into the host app (e.g. lib/services/hopcast_service.dart) and
 // adapt the marked spots: the serviceId, the incoming-transfer policy, what to
@@ -21,7 +24,7 @@ import 'package:flutter/foundation.dart';
 import 'package:hopcast_flutter/hopcast_flutter.dart';
 
 /// ADAPT (1): discovery namespace. Must match NSBonjourServices on iOS
-/// (`_<serviceId>._tcp` / `_<serviceId>._udp`).
+/// (`_<serviceId>._tcp`).
 const String kHopcastServiceId = 'acmeshare';
 
 /// Injected at build time: `flutter run --dart-define=HOPCAST_SDK_KEY=pk_live_…`.

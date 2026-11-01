@@ -4,13 +4,19 @@ Supports **offline**, **online** and **hybrid** modes, at parity with iOS.
 Current version: `fr.hopcast:sdk-hopcast-android:0.6.0`. Transports,
 background and limits: `transports.md`.
 
-Requirements:
-- `minSdk 21`; compileSdk 34 or higher recommended. Bluetooth transports
-  (`BLE*`, needed to reach iPhones) need API 26+; Wi-Fi Direct without a system
-  dialog needs API 29+.
-- The default `NEARBY` transport needs **Google Play Services**.
-- **Physical devices** for testing: neither Nearby nor Bluetooth work on
-  emulators.
+Requirements (checked by `build()`; a gap → no engine, `HopcastSDK.integrationError`
+names each `IntegrationRequirement`, `Builder.buildOrThrow()` throws a
+`HopcastIntegrationException`; no silent fallback):
+- **Device API 26+** (`MinApiLevel(required = 26, actual)`): set the app's
+  `minSdk` to 26 (the library keeps `minSdk 21`), or handle `MinApiLevel`.
+  compileSdk 34 or higher recommended. Wi-Fi Direct without a system dialog
+  needs API 29+ (API 26–28: Bluetooth only, `canUpgradeToWifi == false`).
+- The SDK's **merged manifest permissions** kept (`ManifestPermission(…)`):
+  never `tools:node="remove"` them, especially
+  `FOREGROUND_SERVICE_CONNECTED_DEVICE`.
+- A **`connectedDevice` foreground service** declared by the app (checked on
+  API 29+, `ForegroundService(…)`): see "Foreground service" below.
+- **Physical devices** for testing: Bluetooth does not work on emulators.
 
 ## Step 1 — Dependency
 
@@ -35,7 +41,7 @@ online-mode and release-build bugs: always upgrade it (see `troubleshooting.md`)
 
 ```kotlin
 android {
-    defaultConfig { minSdk = 21 /* or higher */ }
+    defaultConfig { minSdk = 26 /* the SDK's engine requires API 26+ */ }
 
     compileOptions {
         // MANDATORY, whatever the minSdk: the SDK uses java.time / CompletableFuture
@@ -112,8 +118,11 @@ pulled in. Offline-only apps do not need it. Online and hybrid apps add
 ## Step 3 — Permissions
 
 The SDK manifest declares every permission it needs, and they are merged into
-the app. **Do not add `<uses-permission>` entries for them.** Request them at
-runtime **before** building the SDK:
+the app. **Do not add `<uses-permission>` entries for them, and never remove
+them with `tools:node="remove"`** (`build()` reports them missing). Runtime
+permissions the user has not granted are not an integration error:
+`HopcastSDK.getMissingPermissions()` lists them (empty = all granted); request
+them **before** `startSharing()`:
 
 ```kotlin
 private val permissionLauncher =
@@ -122,7 +131,7 @@ private val permissionLauncher =
     }
 
 fun ensurePermissionsThenStart() {
-    val missing = HopcastManager.missingPermissions(this)   // wraps HopcastSDK.getRequiredPermissions()
+    val missing = HopcastSDK.getMissingPermissions()   // after build(); before build(): filter getRequiredPermissions()
     if (missing.isEmpty()) startHopcast() else permissionLauncher.launch(missing.toTypedArray())
 }
 ```
@@ -132,9 +141,9 @@ fun ensurePermissionsThenStart() {
 | API level | Runtime permissions | User-facing group |
 |---|---|---|
 | 31+ | `BLUETOOTH_SCAN`, `BLUETOOTH_CONNECT`, `BLUETOOTH_ADVERTISE` (`neverForLocation`) | "Nearby devices" |
-| 33+ | `NEARBY_WIFI_DEVICES` (without it, transfers never switch to Wi-Fi), `POST_NOTIFICATIONS` (notifications, foreground service) | "Nearby devices", "Notifications" |
+| 33+ | `NEARBY_WIFI_DEVICES` (Wi-Fi Direct / Aware; without it, transfers never switch to Wi-Fi), `POST_NOTIFICATIONS` (notifications, foreground service) | "Nearby devices", "Notifications" |
 | 29–32 | `ACCESS_FINE_LOCATION` (+ `ACCESS_COARSE_LOCATION` on 31–32), for BLE scan and Wi-Fi Direct | "Location" |
-| 21–28 | `ACCESS_COARSE_LOCATION` (+ install-time `BLUETOOTH`, `BLUETOOTH_ADMIN` up to 30) | "Location" |
+| 26–28 | `ACCESS_COARSE_LOCATION` (+ install-time `BLUETOOTH`, `BLUETOOTH_ADMIN` up to 30) | "Location" |
 
 The merged SDK manifest (0.6.0) declares Bluetooth, Wi-Fi, location (≤ API 32),
 `NEARBY_WIFI_DEVICES`, `CHANGE_NETWORK_STATE`, `FOREGROUND_SERVICE`,
@@ -169,30 +178,40 @@ Read it in code as `BuildConfig.HOPCAST_SDK_KEY`.
 Copy `examples/android/HopcastManager.kt`. It compiles against the SDK and covers
 all three modes. Then follow the mode guide in `modes/`.
 
-Order on Android: **permissions → `build()` → `provision` → listeners →
-`enable…Mode()`**.
+Order on Android: **`buildOrThrow()` → `getMissingPermissions()` requested →
+`provision` → listeners → foreground service → `enable…Mode()` /
+`startSharing()`**.
 
-**Transport (0.6.0).** The default stays `NEARBY` (0.5.2 behaviour, Android ↔
-Android only). To reach iPhones or run in the background with Doze, opt in on
-**all** the app's phones (a `NEARBY` phone and a `BLE*` phone never see each
-other):
+**Build (0.6.0).** There is no transport to choose: Bluetooth LE for
+discovery, messages and small files, Wi-Fi Direct / Aware for large files
+between Android phones, switched automatically. Do not call
+`setOfflineTransport` (deprecated; `NEARBY` only during a mixed rollout with
+0.5.2 phones, `migration-0.6.0.md`). Nearby-only options
+(`setAutoDisconnectAfterTransfer`, `setTransferWatchdog`, auto-sync, bulk-send
+events, telemetry) do nothing in automatic mode.
 
 ```kotlin
-HopcastSDK.Builder(displayName, applicationContext, null, File(filesDir, "hopcast"))
-    .setServiceId("acmeshare")
-    .setOfflineTransport(OfflineTransport.BLE_WIFI_DIRECT) // fr.hopcast.sdk.enums; default NEARBY
-    .setBluetoothMaxFileBytes(262_144)                     // default; 0 = never send files over Bluetooth
-    .setAutoAcceptConnections(true)
-    .build()
-HopcastSDK.setPendingPayloadListener(PendingPayloadListener { pending ->
-    // a large payload waits (once per transferId): post a notification
+try {
+    HopcastSDK.Builder(displayName, applicationContext, null, File(filesDir, "hopcast"))
+        .setServiceId("acmeshare")
+        // .setBluetoothMaxFileBytes(262_144)            // default; 0 = never send files over Bluetooth
+        .setAutoAcceptConnections(true)
+        .buildOrThrow()
+} catch (e: HopcastIntegrationException) {               // fr.hopcast.sdk
+    // a build/manifest problem, never a user choice: fail loudly in development
+    error("Hopcast integration incomplete: ${e.missing}")
+}
+HopcastSDK.setPendingPayloadListener(object : PendingPayloadListener {
+    override fun onPendingPayload(pending: PendingPayload) {
+        // receiver: a large payload waits for Wi-Fi (once per transferId): post a notification
+    }
+    override fun onOutgoingPendingPayload(                // optional, default no-op (Java: must implement)
+        transferId: String, recipient: Neighbor, expiresAtMs: Long, upgrade: PendingPayload.Upgrade,
+    ) {
+        // sender: my large send waits for Wi-Fi (not refused): show "waiting for Wi-Fi"
+    }
 }, "app")
 ```
-
-`HopcastSDK.offlineTransport` returns the transport in use (API < 26 falls back
-to `NEARBY`). On `BLE*` the Nearby-only features are unavailable (bulk events,
-`setAutoDisconnectAfterTransfer`, `setTransferWatchdog`, auto-sync,
-telemetry); `peerInfo` returns `null` on `NEARBY`.
 
 **Typed send (0.6.0).** Prefer `trySendFiles`:
 
@@ -202,6 +221,7 @@ fun send(file: File, peer: Neighbor) {
         is SendFilesResult.Started -> Log.i(TAG, "started ${r.transferId}") // outcome via TransferListener
         is SendFilesResult.Refused -> when (r.reason) {
             SendRefusalReason.TOO_LARGE_FOR_BLUETOOTH -> {
+                // iPhone peer (no Wi-Fi between Android and iPhone), Wi-Fi off, or API < 29
                 val cap = HopcastSDK.peerInfo(peer.endpointId)?.maxFileBytes ?: 262_144L
                 // the app decides: recompress under `cap`, send a thumbnail, or tell the user
             }
@@ -212,6 +232,16 @@ fun send(file: File, peer: Neighbor) {
     }
 }
 ```
+
+Handle `TOO_LARGE_FOR_BLUETOOTH` with an explicit message on **both** paths:
+the refusal above, and `TransferEvent.TransferFailed(reason = TOO_LARGE_FOR_BLUETOOTH)`
+after the start (recipient's Wi-Fi off or lost; also what the legacy
+`sendFiles` reports: an id, then `TRANSFER_FAILED`). Every `when` over
+`TransferErrorReason` needs an `else` branch. Before sending media, read
+`peerInfo(endpointId)`: `maxFileBytes` (`null` = Wi-Fi open) and
+`canUpgradeToWifi` (`true` = waits for Wi-Fi, `false` = refused). Show
+`peerInfo(id)?.alias ?: neighbor.displayName` (online / hybrid: `displayName`
+is a backend id).
 
 - The two-argument `provision(sdkKey, userId, callback)` requires `build()`
   first. Otherwise it fails with `IllegalStateException("HopcastSDK not built…")`.
@@ -224,10 +254,12 @@ fun send(file: File, peer: Neighbor) {
 
 ## Foreground service (background operation)
 
-Required to keep Bluetooth links, scan and advertising alive in the background
-and in Doze (`BLE*` transports), optional otherwise. Either the app already
-runs its own foreground service of type `connectedDevice`, or it declares the
-SDK's one (the permissions come from the merged SDK manifest):
+**Mandatory** (integration requirement, checked on API 29+): the app declares a
+foreground service of type `connectedDevice`. It keeps Bluetooth links, scan
+and advertising alive in the background and in Doze. Either the app already
+runs its own foreground service with
+`android:foregroundServiceType="connectedDevice"`, or it declares the SDK's one
+(the permissions come from the merged SDK manifest):
 
 ```xml
 <!-- AndroidManifest.xml, inside <application> -->
@@ -242,9 +274,9 @@ SDK's one (the permissions come from the merged SDK manifest):
   forbids starting it from the background.
 - **Play Console**: an app targeting API 34+ that runs a `connectedDevice`
   foreground service must declare it (foreground service type declaration).
-  Tell the developer. An app that never runs one can drop the merged
-  permission:
-  `<uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" tools:node="remove" />`.
+  Tell the developer. **Never** remove
+  `FOREGROUND_SERVICE_CONNECTED_DEVICE` with `tools:node="remove"`: `build()`
+  reports it missing and the engine does not start.
 - Swiping the task away stops `HopcastService` (`onTaskRemoved`): nothing runs
   until the app is opened again. No wakelock is needed.
 
@@ -295,15 +327,17 @@ HopcastSDK.Builder(deviceId: String, activity: Activity, lifecycleOwner: Lifecyc
   .setAutoAcceptConnections(Boolean)              // default false; true for online/hybrid
   .setIncomingTransferPolicy(IncomingTransferPolicy) // MANUAL (default) | AUTO_ACCEPT_ALL | AUTO_ACCEPT_TRUSTED
   .setTrustStore(TrustStore)                      // needed by AUTO_ACCEPT_TRUSTED (SharedPrefsTrustStore provided)
-  .setAutoDisconnectAfterTransfer(Boolean)        // see "Connection reuse" below; false for repeated sends
-  .setTransferWatchdog(stalledTimeoutMs: Long?)   // e.g. 30_000 → TransferFailed(STALLED)
+  .setAutoDisconnectAfterTransfer(Boolean)        // NEARBY migration mode only (no effect in automatic mode)
+  .setTransferWatchdog(stalledTimeoutMs: Long?)   // NEARBY migration mode only
   .setOnWifiStateChangedListener(OnWifiStateChangedListener)
   .setOnlineConfig(OnlineConfig)                  // REQUIRED for ONLINE_ONLY/HYBRID — OnlineConfig() or OnlineConfig(isSecondaryFcm = true)
-  .setOfflineTransport(OfflineTransport)          // 0.6.0; default NEARBY; BLE_WIFI_DIRECT to reach iPhones
+  .setOfflineTransport(OfflineTransport)          // DEPRECATED: migration escape hatch only (NEARBY)
   .setBluetoothMaxFileBytes(Long)                 // 0.6.0; default 262_144, clamped 0…2_097_152
-  .setCrossPlatformWifi(WifiSecretSealer?)        // 0.6.0 EXPERIMENTAL; null = off (default). Not in production
-  .build()
+  .build()                                        // requirement missing → no engine + integrationError
+  .buildOrThrow()                                 // 0.6.0; throws HopcastIntegrationException
+val integrationError: HopcastIntegrationException?   // 0.6.0; null = integration complete
 fun getRequiredPermissions(): List<String>
+fun getMissingPermissions(): List<String>         // 0.6.0; runtime permissions still to request
 fun isWifiEnabled(): Boolean
 val mode: Mode
 fun release()
@@ -339,18 +373,17 @@ fun sendBytes(endpointIds: List<String>, bytes: ByteArray): Boolean   // small a
 // 0.6.0
 fun trySendFiles(endpointIds: List<String>, files: List<File>, metadata: ByteArray? = null,
                  disconnectAfterTransfer: Boolean? = null): SendFilesResult
-fun peerInfo(endpointId: String): PeerInfo?        // null on NEARBY
-val offlineTransport: OfflineTransport
+fun peerInfo(endpointId: String): PeerInfo?
+val offlineTransport: OfflineTransport            // read-only diagnostics
 ```
 `cancelTransfer` covers every sender-side state (waiting for acceptance,
 waiting for Wi-Fi, in flight); then only `TRANSFER_CANCELLED` per recipient
 follows, so the source file can be deleted right after.
-`sendFiles` to a single, already-connected peer starts at once and returns the
-transfer id. To several peers, or to a peer that is not connected yet, it queues
-a **bulk send**: the SDK connects to each peer in turn and reports
-`BulkSendStarted` / `BulkSendFinished`; the call returns the bulk id. It returns
-`null` only when no file is readable, there is no recipient, or the SDK is not
-provisioned.
+Prefer `trySendFiles`. The legacy `sendFiles` returns a transfer id; above
+the Bluetooth cap of a Bluetooth-only peer it returns an id followed by
+`TRANSFER_FAILED` + `TransferFailed(TOO_LARGE_FOR_BLUETOOTH)`. Bulk sends
+(`BulkSendStarted` / `BulkSendFinished`) only exist in the deprecated `NEARBY`
+migration mode.
 
 **Read-only state (Android only, since 0.5.2).** Snapshots; use the listeners
 to react to changes.
@@ -384,7 +417,9 @@ fun setOnAppBytesReceivedListener(l: OnAppBytesReceivedListener, tag: String)
 fun setTransferHandoffListener(l: TransferHandoffListener, tag: String); fun removeTransferHandoffListener(tag: String)
 // 0.6.0
 fun setPeerLinksListener(l: PeerLinksListener, tag: String)          // onPeerLinksChanged(peer: PeerInfo)
-fun setPendingPayloadListener(l: PendingPayloadListener, tag: String) // onPendingPayload(pending: PendingPayload)
+fun setPendingPayloadListener(l: PendingPayloadListener, tag: String) // onPendingPayload(pending) receiver;
+    // onOutgoingPendingPayload(transferId, recipient, expiresAtMs, upgrade) sender, default no-op
+    // (Java implementers must implement it)
 
 interface DeviceDiscoveryListener { fun onNeighborsChanged(neighbors: List<Neighbor>) }
 interface ConnectionListener {
@@ -421,14 +456,19 @@ enum class ConnectionState { CONNECTION_DISCOVERING, CONNECTION_INITIATED, CONNE
 enum class TransferState { TRANSFER_IDLE, TRANSFER_INVITED, TRANSFER_ACCEPTED, TRANSFER_IN_PROGRESS,
                            TRANSFER_FINISHED, TRANSFER_CANCELLED, TRANSFER_FAILED }
 enum class TransferErrorReason { PEER_DISCONNECTED, INVITATION_REJECTED, SOURCE_UNREADABLE, STORAGE_FAILURE,
-    PAYLOAD_FAILURE, CANCELLED, STALLED, BACKEND_ERROR, CONTROL_CHANNEL_ERROR, CONNECTION_TIMEOUT, UNKNOWN }
+    PAYLOAD_FAILURE, CANCELLED, STALLED, BACKEND_ERROR, CONTROL_CHANNEL_ERROR, CONNECTION_TIMEOUT,
+    TOO_LARGE_FOR_BLUETOOTH /* 0.6.0 rc2 */, UNKNOWN }   // `when` needs an `else` branch
 // 0.6.0
-enum class OfflineTransport { NEARBY, BLE_WIFI_DIRECT, BLE_WIFI_AWARE, BLE }
+class HopcastIntegrationException(val missing: List<IntegrationRequirement>) : Exception   // fr.hopcast.sdk
+sealed class IntegrationRequirement {   // MinApiLevel(required, actual), ManifestPermission(name),
+                                        // ForegroundService(serviceClass, type)
+}
 enum class SendRefusalReason { NOT_READY, SOURCE_UNREADABLE, NO_CONNECTED_RECIPIENT, TOO_LARGE_FOR_BLUETOOTH }
 sealed class SendFilesResult { data class Started(val transferId: String); data class Refused(val reason: SendRefusalReason) }
                                                    // + val transferIdOrNull: String?
 data class PeerInfo(neighbor, platform /* IOS, ANDROID, UNKNOWN */, links /* WIFI, BLUETOOTH */,
-                    wifiCapabilities: Set<String>, maxFileBytes: Long? /* null = no limit */, isForeground: Boolean)
+                    wifiCapabilities: Set<String>, maxFileBytes: Long? /* null = no limit */,
+                    canUpgradeToWifi: Boolean, isForeground: Boolean, alias: String? /* show alias ?: displayName */)
 data class PendingPayload(transferId, sender, totalBytes, fileCount, mimeType, customMetadata,
                           preferredWifi, expiresAtMs: Long, upgrade)
 sealed interface TransferEvent {   // all have transferId + isReceiver
@@ -463,51 +503,20 @@ sealed class HopcastIdentityException : Exception {   // fr.hopcast.sdk
 ## Android-specific behaviour
 - Received files are written to `cacheDirectory/<transferId>/<fileName>`. Use
   `FileCompleted.localPath` and move the file out.
-- `NEARBY`: discovery follows the `lifecycleOwner`: it runs in the foreground
-  and stops in the background. `BLE*`: background operation comes from the
-  `connectedDevice` foreground service (pass `lifecycleOwner = null`).
-- Per-recipient outcomes (0.6.0, every transport): a rejected invitation ends in
+- Background operation comes from the `connectedDevice` foreground service
+  (pass `lifecycleOwner = null`).
+- Per-recipient outcomes (0.6.0): a rejected invitation ends in
   `TRANSFER_FAILED` + `TransferFailed(INVITATION_REJECTED)` (0.5.2:
   `TRANSFER_CANCELLED`); a recipient leaving mid-send always gets
   `TRANSFER_FAILED` + `TransferFailed(PEER_DISCONNECTED)`.
 - Never depend on `fr.hopcast:sdk-hopcast-android-debug` (diagnostic, local
   builds only) in an app.
 
-## Connection reuse (repeated sends to the same peer, `NEARBY`)
+## Wi-Fi tethering
 
-Every **new** connection pays the Nearby handshake plus the upgrade from
-Bluetooth to a Wi-Fi Direct / Wi-Fi Aware link: **13–16 s** between devices on
-different networks (e.g. one phone on 4G). Disconnecting after each transfer
-makes an app that sends photo after photo pay it on every send. Instead:
-
-1. Build with `.setAutoDisconnectAfterTransfer(false)`: the link stays open after
-   each send (both the connected-peer path and the bulk path, since 0.5.2).
-2. Connect once (`inviteNeighbors`, or let the first `sendFiles` connect).
-3. Send each new file over the open link (`sendFiles(listOf(endpointId), listOf(file))`),
-   or batch several files in **one** `sendFiles` call: one transfer, one
-   connection.
-4. When the session with that peer ends, call `disconnect(endpointId)`, after
-   checking `isTransferInProgress(endpointId)`: `disconnect` cuts the link at once,
-   including transfers running on it.
-
-```kotlin
-HopcastSDK.inviteNeighbors(listOf(endpointId))   // once
-// on CONNECTION_ESTABLISHED (or endpointId in HopcastSDK.connectedPeers.map { it.endpointId }):
-photos.forEach { HopcastSDK.sendFiles(listOf(endpointId), listOf(it)) }   // reuses the link
-// session over:
-if (!HopcastSDK.isTransferInProgress(endpointId)) HopcastSDK.disconnect(endpointId)
-```
-
-- Without the call, a send to an already-connected peer keeps the link, but a
-  bulk send drops it. `true` drops it after every send. The per-call
-  `sendFiles(…, metadata, disconnectAfterTransfer)` overload overrides it once.
-- A device holds **one** D2D link at a time: while it keeps a link to A, a
-  device B cannot connect to it. The SDK frees the link itself when the app
-  sends to another peer (after the running transfers finish).
-- **Mobile hotspot.** A phone with Wi-Fi tethering on cannot create the Wi-Fi
-  Direct / Aware link (Nearby: `WIFI_HOTSPOT_ENABLED`). Transfers still work on
-  a slower fallback medium and take much longer to start (about 38 s observed).
-  This is an OS limitation no SDK can fix: ask users to turn the hotspot off.
+A phone with its **mobile hotspot** on cannot create the Wi-Fi Direct / Aware
+link: large files to a Bluetooth-only peer cannot switch to Wi-Fi. This is an
+OS limitation no SDK can fix: ask users to turn the hotspot off.
 
 ## Concurrency (since 0.5.2)
 
@@ -520,7 +529,7 @@ to a connected peer are not delayed and may run in parallel.
 
 Still, **do not call `declareNeed` for content that the same peer would serve
 while your own `sendFiles` to that peer is running**: wait for the transfer to
-finish (`TRANSFER_FINISHED` / `BulkSendFinished`), or check
+finish (`TRANSFER_FINISHED`), or check
 `HopcastSDK.isTransferInProgress(endpointId)` / `activeTransfers` first. With
 0.5.1 this overlap failed on both sides (`CONNECTION_REJECTED`,
 `PAYLOAD_FAILURE`, `PEER_DISCONNECTED`).
