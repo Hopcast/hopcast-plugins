@@ -23,7 +23,7 @@ Before Claude Code 2.1.275, use two commands instead:
 Then ask, for example: *"Integrate Hopcast into this app in offline mode"*.
 
 All three modes (offline, online, hybrid) are covered on every platform. SDK
-versions targeted by the current skill (v1.4.0): `hopcast_flutter` 0.6.0, iOS
+versions targeted by the current skill (v1.5.0): `hopcast_flutter` 0.6.0, iOS
 `HopcastKit` 0.6.0, Android `fr.hopcast:sdk-hopcast-android` 0.6.0, plus
 migration checklists from 0.4.1 / 0.5.2 / 0.6.0-rc1, validated on partner apps.
 
@@ -34,10 +34,8 @@ Wi-Fi mode (no transport to choose), integration requirements checked at build
 same-platform sends, background operation, and "the SDK proposes, the app
 decides".
 
-> **0.6.0 is a release candidate (rc2), not published yet.** <!-- flip-at-0.6.0-publication -->
-> Until it is, the skill tells the agent that `0.6.0` will not resolve and
-> offers the latest published versions (iOS 0.4.1, Android 0.5.2, Flutter
-> 0.4.1) instead.
+> **0.6.0 is published (2026-11-04)** on all three channels: iOS tag `0.6.0`
+> (SPM, GitHub Release asset), Android Maven `0.6.0`, Flutter tag `0.6.0`.
 
 **Updates:** run `/plugin marketplace update hopcast`, or turn on auto-update for
 the `hopcast` marketplace in `/plugin` → Marketplaces.
@@ -70,10 +68,8 @@ the developer's language). This README is bilingual.
 
 Release checklist:
 1. `grep -rn "TODO(hopcast)" plugins/`. Every published channel must be filled in.
-   Once the SDKs 0.6.0 are published (iOS tag + release asset, Android Maven
-   `0.6.0`, Flutter tag), run `grep -rn "flip-at-0.6.0-publication" .` and
-   remove or rewrite each release-candidate note (`README.md`,
-   `SKILL.md`, `distribution.md`), then bump the patch version.
+   Before announcing a new SDK version, check that its three channels resolve
+   (iOS tag + release asset, Android Maven version, Flutter tag).
 2. Bump `version` in `plugin.json`.
 3. Run `claude plugin validate .`
 4. Commit, tag `vX.Y.Z` and push.
@@ -106,14 +102,12 @@ Avant Claude Code 2.1.275 : `/plugin marketplace add Hopcast/hopcast-plugins`
 puis `/plugin install hopcast-integration@hopcast`. Demandez ensuite par exemple :
 *« Intègre Hopcast dans cette app en mode hors ligne »*.
 
-Versions ciblées (skill v1.4.0) : `hopcast_flutter` 0.6.0, iOS `HopcastKit`
+Versions ciblées (skill v1.5.0) : `hopcast_flutter` 0.6.0, iOS `HopcastKit`
 0.6.0, Android `fr.hopcast:sdk-hopcast-android` 0.6.0, avec des listes de
 migration depuis 0.4.1 / 0.5.2 / 0.6.0-rc1, validées sur des apps partenaires.
 
-> **La 0.6.0 est une release candidate (rc2), pas encore publiée.** <!-- flip-at-0.6.0-publication -->
-> En attendant, la skill indique à l'agent que `0.6.0` ne se résoudra pas et
-> propose les dernières versions publiées (iOS 0.4.1, Android 0.5.2,
-> Flutter 0.4.1).
+> **La 0.6.0 est publiée (2026-11-04)** sur les trois canaux : tag iOS `0.6.0`
+> (SPM, asset de release GitHub), Maven Android `0.6.0`, tag Flutter `0.6.0`.
 
 Ce que la skill couvre en 0.6.0 :
 - **Un seul mode automatique, aucun transport à choisir** : Bluetooth LE pour

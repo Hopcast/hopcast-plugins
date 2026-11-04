@@ -26,12 +26,9 @@ do and precise outcomes (typed refusals and failure reasons); it holds no
 policy. Compressing under the Bluetooth cap, showing "waiting for Wi-Fi" and
 cancelling stale copies are code **you write in the app**.
 
-> **Release status: 0.6.0 is a release candidate (rc2), not published yet.**
-> <!-- flip-at-0.6.0-publication -->
-> If resolving `0.6.0` fails (tag, release asset or Maven version not found),
-> it is not published yet: say so, do not guess other versions or sources, and
-> either wait or stay on iOS 0.4.1 / Android 0.5.2 / Flutter 0.4.1 (skill
-> v1.2.0) after asking the developer. Details: `distribution.md`.
+> **Release status: 0.6.0 is published (2026-11-04)** — iOS, Android and
+> Flutter. Use `0.6.0` everywhere; never point the app at a local build,
+> `mavenLocal()` or a private repository. Details: `distribution.md`.
 
 **Existing integration?** If the project already pins an older Hopcast
 version, follow `migration-0.6.0.md` before anything else.
@@ -184,8 +181,7 @@ Go through this checklist and tell the developer the result:
 - [ ] Android native: the Hopcast Maven repository is declared in
       `settings.gradle(.kts)` (or `allprojects`). Flutter: the plugin injects
       it; declare it yourself only under `FAIL_ON_PROJECT_REPOS`.
-- [ ] Versions: iOS `0.6.0`, Android `0.6.0`, Flutter `ref: 0.6.0` (or the
-      previous ones if 0.6.0 is not published yet). No Hopcast-specific R8 rule
+- [ ] Versions: iOS `0.6.0`, Android `0.6.0`, Flutter `ref: 0.6.0`. No Hopcast-specific R8 rule
       and no manual `netty-codec-http` dependency. Native Android release
       build: `HopcastSDK.runProtocolSelfCheck().passed` is `true`.
 - [ ] No diagnostic artifact: no `fr.hopcast:sdk-hopcast-android-debug`, no

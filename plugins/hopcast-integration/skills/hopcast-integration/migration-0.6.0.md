@@ -8,8 +8,7 @@ requirements and behaviour changes** must be handled. Background:
 `transports.md`. These checklists were validated on partner apps (Jellyfin
 Swiftfin / jellyfin-android, HopChat, AfreekaPlay).
 
-Before starting, check the release status in `distribution.md`: if 0.6.0 is
-not published yet, do not migrate a production app. <!-- flip-at-0.6.0-publication -->
+0.6.0 is published (2026-11-04): migrate to `0.6.0` on every platform of the app.
 
 ## What changed for every platform
 

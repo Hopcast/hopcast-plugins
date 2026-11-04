@@ -31,7 +31,7 @@ dependencies {
 }
 ```
 
-Use **0.6.0** (0.5.2 if 0.6.0 is not published yet, see `distribution.md`). The SDK ships minified, with its own consumer R8 rules.
+Use **0.6.0** (see `distribution.md`). The SDK ships minified, with its own consumer R8 rules.
 Since 0.5.2 those rules are complete for R8 full mode (the AGP 8+ default) and
 the device-to-device protocol uses no reflection, so **the host needs no
 Hopcast rule** (step 2). Do not re-process the AAR. 0.5.1 is affected by known
@@ -457,7 +457,7 @@ enum class TransferState { TRANSFER_IDLE, TRANSFER_INVITED, TRANSFER_ACCEPTED, T
                            TRANSFER_FINISHED, TRANSFER_CANCELLED, TRANSFER_FAILED }
 enum class TransferErrorReason { PEER_DISCONNECTED, INVITATION_REJECTED, SOURCE_UNREADABLE, STORAGE_FAILURE,
     PAYLOAD_FAILURE, CANCELLED, STALLED, BACKEND_ERROR, CONTROL_CHANNEL_ERROR, CONNECTION_TIMEOUT,
-    TOO_LARGE_FOR_BLUETOOTH /* 0.6.0 rc2 */, UNKNOWN }   // `when` needs an `else` branch
+    TOO_LARGE_FOR_BLUETOOTH /* 0.6.0 */, UNKNOWN }   // `when` needs an `else` branch
 // 0.6.0
 class HopcastIntegrationException(val missing: List<IntegrationRequirement>) : Exception   // fr.hopcast.sdk
 sealed class IntegrationRequirement {   // MinApiLevel(required, actual), ManifestPermission(name),

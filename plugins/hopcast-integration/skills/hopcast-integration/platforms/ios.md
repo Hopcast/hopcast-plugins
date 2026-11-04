@@ -291,7 +291,7 @@ enum ConnectionState { case discovering, initiated, onHold, established, rejecte
 enum TransferState { case idle, invited, accepted, inProgress, finished, cancelled, failed }
 enum TransferErrorReason { case peerDisconnected, invitationRejected, sourceUnreadable, storageFailure,
                                 payloadFailure, cancelled, connectionTimeout /* 0.6.0 */,
-                                tooLargeForBluetooth /* 0.6.0 rc2 */, backendError,
+                                tooLargeForBluetooth /* 0.6.0 */, backendError,
                                 controlChannelError, unknown }   // always add `@unknown default`
 // 0.6.0
 enum SendFilesResult { case started(transferId: String), refused(SendRefusalReason) }   // + var transferId: String?

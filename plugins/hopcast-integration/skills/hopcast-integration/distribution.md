@@ -1,16 +1,10 @@
 # Getting the Hopcast SDK and the SDK key
 
-> **Release status — 0.6.0 is a release candidate (rc2, 2026-11-01), not
-> published yet.** <!-- flip-at-0.6.0-publication -->
-> The coordinates below are the ones 0.6.0 will use once published: iOS tag
-> `0.6.0` + GitHub Release asset on `Hopcast/hopcast-sdk-ios`, Maven version
-> `0.6.0` in `Hopcast/hopcast-sdk-android`, tag `0.6.0` on
-> `Hopcast/hopcast-sdk-flutter`. Until then they do not resolve. Latest
-> published versions: iOS `0.4.1`, Android `0.5.2`, Flutter `0.4.1`.
-> If a `0.6.0` resolution fails, tell the developer it is not published yet,
-> and ask whether to wait or to integrate the latest published versions (same
-> sources, previous version numbers; none of the 0.6.0-only APIs —
-> `buildOrThrow`, `integrationError`, `trySendFiles`, `peerInfo`, `sendBytes` on iOS — exist there).
+> **Release status — 0.6.0 is published (2026-11-04):** iOS tag `0.6.0` +
+> GitHub Release asset on `Hopcast/hopcast-sdk-ios`, Maven version `0.6.0` in
+> `Hopcast/hopcast-sdk-android`, tag `0.6.0` on `Hopcast/hopcast-sdk-flutter`.
+> Previous versions (iOS `0.4.1`, Android `0.5.2`, Flutter `0.4.1`) stay
+> resolvable for apps not migrated yet.
 > Never point the app at a local build, `mavenLocal()` or a private repository.
 
 ## Access model: the key is the gate
