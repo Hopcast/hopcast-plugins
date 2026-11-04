@@ -80,7 +80,7 @@ Release checklist:
 
 The `examples/` sources are compile-checked against the real SDKs (`flutter
 analyze`, `xcodebuild`, Gradle). Re-check them after every SDK API change. As
-of v1.4.0 they were last checked against iOS 0.4.1 / Android 0.5.2 / Flutter
+of v1.5.0 they were last checked against iOS 0.4.1 / Android 0.5.2 / Flutter
 0.4.1 (APIs kept by 0.6.0); re-run the checks against the published 0.6.0.
 
 ---
