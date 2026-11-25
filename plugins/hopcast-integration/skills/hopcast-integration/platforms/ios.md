@@ -1,6 +1,6 @@
 # iOS (native) — HopcastKit setup
 
-Supports **offline, online and hybrid** modes. `HopcastKit` 0.6.0, iOS 14+
+Supports **offline, online and hybrid** modes. `HopcastKit` 0.7.0, iOS 14+
 (Xcode 27 requires an app deployment target of iOS 15+), Xcode 15+, Swift 5.9. Module: `import HopcastKit`. Every entry point is static
 on the `HopcastSDK` facade. Transports, background and limits: `transports.md`.
 
@@ -11,13 +11,17 @@ credentials. It covers three project types: `Package.swift`,
 XcodeGen/Tuist, and a plain `.xcodeproj`.
 
 ```swift
-.package(url: "https://github.com/Hopcast/hopcast-sdk-ios", exact: "0.6.0")
+.package(url: "https://github.com/Hopcast/hopcast-sdk-ios", exact: "0.7.0")
 // target dependency:
 .product(name: "HopcastKit", package: "hopcast-sdk-ios")
 ```
 
 The binary ships without doc comments. The API semantics are described in this
 skill, so rely on it rather than on Xcode quick help.
+
+0.7.0 keeps every 0.6.x declaration and adds **Watch Together** (opt-in,
+`watch-together.md`) on top of the 0.6.1 **key-revocation kill switch**
+(section "Key revocation" below). No new `Info.plist` key.
 
 ## Step 2 — Info.plist (checked by `build()`)
 
@@ -187,7 +191,8 @@ static func clearIdentity()
 static var deviceUuid: String   // "unknown" until provisioned
 ```
 Errors: `HopcastIdentityError.notProvisioned`, `.invalidResponse`,
-`.server(statusCode:)`, or `URLSession` errors. Calling `provision` again when
+`.server(statusCode:)`, `.sdkDisabled` (0.6.1, key revoked), or `URLSession`
+errors. Calling `provision` again when
 already provisioned succeeds immediately.
 
 **Setup**
@@ -201,10 +206,13 @@ static func builder(deviceId: String, cacheDirectory: URL) -> Builder
 //   setOnlineConfig(_ config: OnlineConfig)     REQUIRED for .onlineOnly/.hybrid — use OnlineConfig()
 //   setBluetoothMaxFileBytes(_ bytes: Int)      0.6.0; default 262_144, clamped 0…2_097_152
 //   setBackgroundWifiUpgrade(_ enabled: Bool)   0.6.0; default true (~25 s Wi-Fi window on a Bluetooth wake)
+//   setWatchTogetherEnabled(_ enabled: Bool)   0.7.0; default false (opt-in, watch-together.md)
 //   setOfflineTransport(_:)                     DEPRECATED: migration escape hatch only (migration-0.6.0.md)
 //   build()                                     missing requirements → no engine + integrationError
 //   buildOrThrow() throws                       0.6.0; throws HopcastIntegrationError
 static var integrationError: HopcastIntegrationError?   // 0.6.0; nil = integration complete
+static var isDisabled: Bool                      // 0.6.1; true once the SDK key was revoked (kill switch)
+static func setSdkDisabledListener(_ l: SdkDisabledListener?)   // 0.6.1; register BEFORE build()
 static var mode: Mode
 static var offlineTransport: OfflineTransport?   // 0.6.0: read-only diagnostics
 static var requiredPermissions: [String]
@@ -314,6 +322,57 @@ struct TransferFileInfo { let id: String; let name: String; let size: Int64; let
 struct TransferInvitation { let transferId: String; let sender: Neighbor; let files: [TransferFileInfo];
                             let totalBytes: Int64; let customMetadata: Data? }
 ```
+
+## Key revocation (kill switch, 0.6.1+)
+
+When the partner revokes the SDK key (`pk_live_…`) in the Hopcast console, the
+SDK shuts itself down **cleanly and durably** on every phone enrolled with
+that key, and comes back by itself when an app update ships a **new key**.
+Other refusals (suspended workspace, one revoked device, network or server
+errors) are **not** a kill switch and follow the usual retry behaviour.
+
+What the app sees once disabled:
+- `HopcastSDK.isDisabled == true`, `isProvisioned == false`.
+- Every public call is a **silent no-op**, never an exception or a crash:
+  `trySendFiles` → `.refused(.notReady)`, `sendFiles` / `declareNeed` → `nil`,
+  `provision` fails with `HopcastIdentityError.sdkDisabled`; Watch Together
+  calls throw `WatchTogetherError.sdkDisabled` and a running session ends with
+  `.ended(.sdkDisabled)`. `build()` starts no engine and makes no request.
+- The app is notified **once** through `SdkDisabledListener`. A process that
+  starts already disabled is **not** notified again: read `isDisabled`.
+
+```swift
+final class HopcastStatus: SdkDisabledListener {
+    func onSdkDisabled(reason: SdkDisabledReason) {
+        // Hide the sharing UI / log it. Nothing else is required.
+    }
+}
+
+let status = HopcastStatus()                     // keep a strong reference
+HopcastSDK.setSdkDisabledListener(status)        // BEFORE build()
+HopcastSDK.builder(deviceId: name, cacheDirectory: cache).build()   // plus the usual settings
+if HopcastSDK.isDisabled { /* started disabled: hide the sharing UI */ }
+
+// At every launch: needs no network when already provisioned, and is the call that
+// revives the SDK when a new build ships a new key.
+if !HopcastSDK.isProvisioned {
+    HopcastSDK.provision(sdkKey: Secrets.hopcastKey, userId: user.id) { _ in }
+}
+```
+
+- **Recovery**: `provision` compares the key with the revoked one. The **same
+  key** is refused locally (no network request); a **different key** (new
+  build) enrolls normally, clears the disabled state and restarts the engine.
+  Do not loop on `provision` with a revoked key, and do not treat `isDisabled`
+  as a bug to work around.
+- **Detection is not instant**: the SDK does not poll. It reacts when a token
+  refresh is refused, which happens at start and when connectivity returns once
+  the token has expired (tokens last about 24 h). A revoked phone that reaches
+  the network at least once is switched off within about 24 hours; a phone that
+  never gets network again keeps working offline, a known limit.
+- Nothing sensitive is logged (neither the key nor tokens).
+- Android and Flutter: not available in 0.6.0 (planned); do not write this
+  code there.
 
 ## iOS-specific behaviour
 - Received files are written to `cacheDirectory/<transferId>/<fileName>`. Use

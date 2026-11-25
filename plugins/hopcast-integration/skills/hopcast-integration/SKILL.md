@@ -1,6 +1,6 @@
 ---
 name: hopcast-integration
-description: Integrate the Hopcast device-to-device (D2D) file-sharing SDK (0.6.0) into a Flutter, native iOS (Swift) or native Android (Kotlin) app, in offline (user-driven, AirDrop-like), online (cloud-orchestrated) or hybrid mode, over Bluetooth LE and peer-to-peer Wi-Fi, including iPhone ↔ Android. Use when the user asks to add Hopcast, hopcast_flutter, HopcastKit or sdk-hopcast-android to an app, to wire nearby/peer-to-peer file sharing or messaging with Hopcast, to migrate a Hopcast integration to 0.6.0, or to debug one (no devices discovered, transfers refused or not arriving, background, provisioning errors).
+description: Integrate the Hopcast device-to-device (D2D) file-sharing SDK (0.7.0 on iOS, 0.6.0 on Android and Flutter) into a Flutter, native iOS (Swift) or native Android (Kotlin) app, in offline (user-driven, AirDrop-like), online (cloud-orchestrated) or hybrid mode, over Bluetooth LE and peer-to-peer Wi-Fi, including iPhone ↔ Android; on iOS also add Watch Together (synced group playback, co-viewing on nearby phones, from one phone's file or a media server). Use when the user asks to add Hopcast, hopcast_flutter, HopcastKit or sdk-hopcast-android to an app, to wire nearby/peer-to-peer file sharing or messaging with Hopcast, to add "watch together", synced playback, co-viewing or shared video watching between nearby phones, to handle SDK key revocation (kill switch), to migrate a Hopcast integration to 0.6.0 or 0.7.0, or to debug one (no devices discovered, transfers refused or not arriving, background, provisioning errors).
 ---
 
 # Hopcast SDK integration
@@ -26,12 +26,22 @@ do and precise outcomes (typed refusals and failure reasons); it holds no
 policy. Compressing under the Bluetooth cap, showing "waiting for Wi-Fi" and
 cancelling stale copies are code **you write in the app**.
 
-> **Release status: 0.6.0 is published (2026-11-04)** — iOS, Android and
-> Flutter. Use `0.6.0` everywhere; never point the app at a local build,
-> `mavenLocal()` or a private repository. Details: `distribution.md`.
+> **Release status:** iOS `HopcastKit` **0.7.0** (adds Watch Together and
+> includes the 0.6.1 key-revocation kill switch); Android and Flutter stay on
+> **0.6.0** (published 2026-11-04). Use these versions; never point the app at
+> a local build, `mavenLocal()` or a private repository. Details:
+> `distribution.md`.
 
 **Existing integration?** If the project already pins an older Hopcast
-version, follow `migration-0.6.0.md` before anything else.
+version, follow `migration-0.6.0.md` before anything else; then, on iOS,
+`migration-0.7.0.md` for 0.6.x → 0.7.0.
+
+**Watch Together request?** If the developer wants synced playback, co-viewing
+or "watch together" (nearby phones playing the same media at the same
+position), that is a separate iOS-only feature: read `watch-together.md` and
+use `examples/ios/WatchTogetherManager.swift`. It needs the iOS base
+integration too. Android and Flutter do not have it yet (planned for 0.7.x):
+say so, do not invent an API.
 
 ## Step 1 — Detect the platform
 
@@ -52,7 +62,7 @@ targets), ask which ones to integrate.
 | **online** | The app distributes **its own content** (episodes, media, documents…) and wants Hopcast to deliver it automatically from nearby devices that already have it. | ✅ | ✅ | ✅ |
 | **hybrid** | Both, with user-facing switches. | ✅ | ✅ | ✅ |
 
-Current versions: Flutter `hopcast_flutter` 0.6.0, iOS `HopcastKit` 0.6.0,
+Current versions: Flutter `hopcast_flutter` 0.6.0, iOS `HopcastKit` 0.7.0,
 Android `fr.hopcast:sdk-hopcast-android` 0.6.0.
 
 - If the developer did not say which mode, **ask**, and explain the difference in
@@ -87,6 +97,16 @@ iOS: `NSBluetoothAlwaysUsageDescription`, `UIBackgroundModes`
 (`MinApiLevel`; set app `minSdk 26`), the SDK's merged manifest permissions
 kept, a `connectedDevice` foreground service declared (API 29+).
 
+## Step 2c — Watch Together (iOS, optional)
+
+Synced group playback on nearby iPhones, from one phone's file or an HTTP
+media server: opt-in with `Builder.setWatchTogetherEnabled(true)`, then
+`WatchTogether.host` / `setInvitationListener` / `join`, the playback URL
+opened in the app's own player (AVPlayer or VLC adapter), and events for host
+lost / master changed. Everything is in `watch-together.md`. Mixed iPhone +
+Android groups need a media server reachable by both platforms; devices
+reachable only over Bluetooth get playback control but no media.
+
 ## Step 3 — Collect inputs (ask; never guess)
 
 1. **The SDK package.** The packages are public, with no credentials. Install
@@ -110,7 +130,11 @@ kept, a `connectedDevice` foreground service declared (API 29+).
    does with a file above the Bluetooth cap. Android: the `connectedDevice`
    foreground service is mandatory; targetSdk 34+ → declare it in the Play
    Console.
-8. Online / hybrid only: the **content id scheme**, where the app downloads its
+8. Watch Together only (iOS): the **source** (local file, or HTTP origin with
+   byte-range support), the **`sourceGroupId`** for a server stream (an app
+   id such as a media-server id), how each device gets its own URL and
+   credentials for that server, and which **player** (AVPlayer, VLC).
+9. Online / hybrid only: the **content id scheme**, where the app downloads its
    content, and whether the app already uses Firebase Cloud Messaging (for push
    wake-ups).
 
@@ -127,8 +151,9 @@ kept, a `connectedDevice` foreground service declared (API 29+).
    | iOS | `examples/ios/HopcastManager.swift` |
    | Android | `examples/android/HopcastManager.kt` |
 
-   These files compile against the real SDK (0.4.1 / 0.5.2 API, unchanged in
-   0.6.0). Keep their structure and their order of calls, and apply the 0.6.0
+   `examples/ios/WatchTogetherManager.swift` is the reference for Watch
+   Together (iOS 0.7.0, with an AVPlayer adapter). The three files above
+   compile against the real SDK (0.4.1 / 0.5.2 API, unchanged in 0.6.0). Keep their structure and their order of calls, and apply the 0.6.0
    additions from the platform guide: `buildOrThrow` (or `integrationError`)
    surfaced to the developer, Android `getMissingPermissions` before
    `startSharing`, `trySendFiles` with `tooLargeForBluetooth` handled as refusal
@@ -181,7 +206,22 @@ Go through this checklist and tell the developer the result:
 - [ ] Android native: the Hopcast Maven repository is declared in
       `settings.gradle(.kts)` (or `allprojects`). Flutter: the plugin injects
       it; declare it yourself only under `FAIL_ON_PROJECT_REPOS`.
-- [ ] Versions: iOS `0.6.0`, Android `0.6.0`, Flutter `ref: 0.6.0`. No Hopcast-specific R8 rule
+- [ ] iOS: a revoked key is handled (kill switch): a `SdkDisabledListener` is
+      registered **before** `build()`, `HopcastSDK.isDisabled` is checked at
+      launch, and the sharing UI is hidden when disabled (no crash, no retry
+      loop). `provision` runs at every launch with the key of the current
+      build, so a new key revives the SDK (`platforms/ios.md`).
+- [ ] Watch Together (iOS, only if requested): `setWatchTogetherEnabled(true)`
+      on every `build()`, SDK provisioned and `startSharing()` called;
+      `WatchTogetherError` handled (`sdkDisabled`, `notProvisioned`,
+      `notEnabled`, `alreadyInSession`, `invitationExpired`); playback URL
+      opened **before** `attach(player:)`; adapter kept strongly;
+      `setRate` never changes play/pause; player controls routed through the
+      session; `.hostLost`, `.needsServerOrSamePlatformPeer` and `.ended`
+      handled with an `@unknown default`; `resumeAfterForeground()` on
+      `didBecomeActive`; `setInvitationListener(nil)` and `leave()` when the
+      screen goes away; no secrets in `metadata`.
+- [ ] Versions: iOS `0.7.0`, Android `0.6.0`, Flutter `ref: 0.6.0`. No Hopcast-specific R8 rule
       and no manual `netty-codec-http` dependency. Native Android release
       build: `HopcastSDK.runProtocolSelfCheck().passed` is `true`.
 - [ ] No diagnostic artifact: no `fr.hopcast:sdk-hopcast-android-debug`, no
@@ -208,6 +248,9 @@ Go through this checklist and tell the developer the result:
       `./gradlew assembleDebug`.
 
 Then remind the developer:
+- Watch Together was validated on simulators and unit tests, **not yet on real
+  devices** (multi-device radio behaviour, long background suspension, VLC,
+  mixed iPhone + Android): test those scenarios on real devices.
 - Testing needs **two physical devices**. Test each pair the app supports:
   iPhone ↔ iPhone, Android ↔ Android, and iPhone ↔ Android (files ≤
   256 KiB).
@@ -232,7 +275,11 @@ every call until `provision` has succeeded once.
 - Do not add `<uses-permission>` entries on Android. The SDK merges its own;
   never remove them with `tools:node="remove"` (`build()` reports them
   missing), especially `FOREGROUND_SERVICE_CONNECTED_DEVICE`.
-- Do not use APIs that are not listed in the platform guides.
+- Do not use APIs that are not listed in the platform guides, nor
+  `watch-together.md`. Never document or guess how Watch Together works
+  internally: behaviour and public API only.
+- Watch Together never replaces the app's player or rights handling: content
+  protection (DRM) and licences stay the app's own.
 - Do not choose a transport (`setOfflineTransport` / `offlineTransport:`),
   except the documented mixed-rollout escape hatch. Android access point →
   iPhone Wi-Fi is not available.

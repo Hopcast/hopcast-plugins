@@ -1,7 +1,7 @@
 # Transports, background, limits and typed sends (0.6.0)
 
-Applies to iOS `HopcastKit` 0.6.0, Android `fr.hopcast:sdk-hopcast-android`
-0.6.0 and `hopcast_flutter` 0.6.0. Read it whenever the app must reach the
+Applies to iOS `HopcastKit` 0.6.0 and 0.7.0 (unchanged), Android
+`fr.hopcast:sdk-hopcast-android` 0.6.0 and `hopcast_flutter` 0.6.0. Read it whenever the app must reach the
 other platform, work in the background, or send media.
 
 ## The principle: the SDK proposes, the app decides

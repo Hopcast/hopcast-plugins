@@ -3,7 +3,7 @@
 Check the items in order. Most "nothing happens" reports come from the first
 three.
 
-**First check: the SDK versions.** Target iOS `HopcastKit` **0.6.0**, Android
+**First check: the SDK versions.** Target iOS `HopcastKit` **0.7.0**, Android
 `fr.hopcast:sdk-hopcast-android` **0.6.0**, Flutter `hopcast_flutter`
 **0.6.0** (or iOS 0.4.1 / Android 0.5.2 / Flutter 0.4.1 if 0.6.0 is not
 published yet, see `distribution.md`). Several field bugs below exist only in
@@ -15,6 +15,9 @@ extra dependencies. Then check **`integrationError`** (Flutter
 Hopcast for the diagnostic build; never ship it.
 
 ## Nothing happens / no device discovered
+0a. **Key revoked (iOS 0.6.1+, kill switch).** `HopcastSDK.isDisabled` is
+   `true`: every call is a silent no-op, `provision` fails with
+   `HopcastIdentityError.sdkDisabled`. See the section below.
 0. **Integration requirement missing.** `HopcastSDK.integrationError` (Flutter
    `integrationError()`) is set: the engine did not start. Its `missing` list
    names each item (iOS Info.plist keys / background modes / Bonjour service;
@@ -43,6 +46,61 @@ Hopcast for the diagnostic build; never ship it.
 9. **Simulator or emulator.** Use real devices.
 10. Wait a few seconds, or call `startSharing()` again: it is safe and refreshes
     discovery. In the background, iOS discovery is slower (overflow area).
+
+## iOS: `isDisabled` is true, or everything stopped after working (key revoked)
+The partner revoked the SDK key (`pk_live_…`) in the console. This is
+intentional, not a bug, and there is no workaround.
+- `HopcastSDK.isDisabled` is `true`, `isProvisioned` is `false`,
+  `provision` with the **same** key fails locally with
+  `HopcastIdentityError.sdkDisabled` (no network request), `trySendFiles` is
+  `.refused(.notReady)`, `sendFiles` / `declareNeed` return `nil`, Watch
+  Together calls throw `WatchTogetherError.sdkDisabled` and a running session
+  ends with `.ended(.sdkDisabled)`.
+- The `SdkDisabledListener` is notified **once**; a process that starts
+  already disabled is not notified again (read `isDisabled`). Register the
+  listener **before** `build()`.
+- Fix: the partner creates a new key in https://console.hopcast.io, ships an
+  app update embedding it, and the app calls `provision` at launch with that
+  key. Ask Hopcast (contact@hopcast.io) if the revocation was unexpected.
+- A device that never reaches the network keeps working offline until it does
+  (detection takes about 24 hours after the revocation, not instant).
+- Other 403 refusals (suspended workspace, one revoked device) are not the
+  kill switch and just retry.
+- Android and Flutter 0.6.0 have no kill switch API: a revoked key shows up as
+  a rejected `provision`.
+
+## iOS Watch Together does not start or not in sync (0.7.0)
+- `WatchTogetherError.notEnabled`: `setWatchTogetherEnabled(true)` is missing
+  from the `build()` of **every** launch, the SDK was not built, was released,
+  or `integrationError` is set. `notProvisioned`: `provision` not done.
+  `sdkDisabled`: key revoked (section above). `WatchTogether.isAvailable`
+  reflects all three.
+- No invitation appears: both devices need the same `serviceId`, Watch
+  Together enabled, the D2D engine running (`startSharing()`) and, on the
+  guest, `setInvitationListener` set (and held weakly: keep the object
+  alive). Bluetooth and Wi-Fi on; two real devices.
+- `ConnectionListener.onIncomingConnectionRequest` is never called for them:
+  expected, the SDK connects to Watch Together devices by itself while hosting,
+  listening or in a session.
+- `alreadyInSession`: one session per device; `leave()` or `end()` first.
+- `.ended(.failed(.sourceUnreachable))` / `.rangeNotSupported` (HTTP origin
+  does not answer or does not honour `Range` with `206`), `fileNotFound` /
+  `emptyFile` (local file), `metadataTooLarge` (above
+  `WatchTogether.maxMetadataBytes`), `sizeMismatch` / `wrongRole` for a
+  guest's own server source (same `sourceGroupId`, same file).
+- `.needsServerOrSamePlatformPeer`: this device cannot receive the media (no
+  same-platform device over a fast link, no server source). Playback control
+  still works. Move closer, or provide `serverSource`. Mixed iPhone + Android
+  groups need a server both platforms can reach.
+- The player does not follow: the playback URL must be opened **before**
+  `attach(player:)`; keep the adapter strongly; `setRate` must not change
+  play/pause; controls must go through the session; expose `isBuffering`.
+  The playback URL is loopback HTTP: add `NSAllowsLocalNetworking` if the
+  player refuses it.
+- Session `.hostLost` or frozen after the app was in the background: call
+  `resumeAfterForeground()` on `didBecomeActive`. It is a foreground feature.
+- Android or Flutter app: Watch Together is not available yet (0.7.x).
+- Details and limits: `watch-together.md`.
 
 ## The receiver never gets the file
 - The invitation was never accepted. Is the transfer-event listener attached
@@ -137,7 +195,7 @@ Wi-Fi" on the sender.
 | Android online: `onCloudReady` never fires, MQTT/WebSocket connection errors | SDK 0.5.1 (Flutter 0.4.0) missed `io.netty:netty-codec-http`. Upgrade to 0.5.2 (Flutter 0.4.1), where it is transitive, and remove any manual netty dependency. Only if stuck on 0.5.1: `implementation("io.netty:netty-codec-http:4.1.99.Final")`. |
 | Android native: cannot resolve `fr.hopcast:sdk-hopcast-android` | Declare `maven("https://raw.githubusercontent.com/Hopcast/hopcast-sdk-android/main/maven")` where the project resolves dependencies: `dependencyResolutionManagement` in `settings.gradle(.kts)`, or `allprojects` in legacy projects. Declaring it only in `app/build.gradle` fails under `FAIL_ON_PROJECT_REPOS`. |
 | Flutter Android: cannot resolve `fr.hopcast:sdk-hopcast-android` | Plugin 0.6.0 resolves the AAR from `https://raw.githubusercontent.com/Hopcast/hopcast-sdk-android/main/maven`, injected into every project. Under `RepositoriesMode.FAIL_ON_PROJECT_REPOS`, declare that URL in `dependencyResolutionManagement`; behind a restricted network, allow it. Version `0.6.0` not found: check the spelling and that the build is not pinned to an older plugin version. |
-| iOS: SwiftPM cannot resolve `0.6.0`, or reports a checksum mismatch for `HopcastKit.xcframework.zip` | Version not found: check the URL `https://github.com/Hopcast/hopcast-sdk-ios` and the version rule (`from: "0.6.0"`). Checksum mismatch: do not edit anything; clear the SwiftPM caches (`~/Library/Caches/org.swift.swiftpm`, DerivedData) and retry, then contact Hopcast. |
+| iOS: SwiftPM cannot resolve `0.7.0`, or reports a checksum mismatch for `HopcastKit.xcframework.zip` | Version not found: check the URL `https://github.com/Hopcast/hopcast-sdk-ios` and the version rule (`exact: "0.7.0"`). Checksum mismatch: do not edit anything; clear the SwiftPM caches (`~/Library/Caches/org.swift.swiftpm`, DerivedData) and retry, then contact Hopcast. |
 | Swift 6 language mode: errors on SDK listener conformances or on a `switch` over an SDK enum | Declare the conformances `@preconcurrency`; add `@unknown default` (the xcframework's enums are non-frozen). |
 | Flutter: deprecation warnings on `sendFiles` / `reason` | 0.6.0 deprecations: use `trySendFiles` and `errorReason`. |
 | Android online / hybrid: unresolved `FirebaseMessagingService` / `RemoteMessage`, `ClassNotFoundException` on `HopcastFirebaseMessagingService`, or no push wake-ups | The SDK declares `firebase-messaging` as `compileOnly`. Add `com.google.firebase:firebase-messaging` (Flutter: `firebase_messaging`) plus the `google-services` setup. Offline-only apps do not need it. |
@@ -155,7 +213,8 @@ Wi-Fi" on the sender.
 - Keep the app usable and retry on the next launch or when connectivity
   returns.
 - Key rejected repeatedly: check the `sdkKey` with Hopcast (see
-  `distribution.md`).
+  `distribution.md`). iOS: if `HopcastSDK.isDisabled` is `true`, the key was
+  revoked (`.sdkDisabled`, see "key revoked" above): use the new key.
 
 ## The user changed but the device is still enrolled for the old one
 `provision` is idempotent and ignores its arguments while an identity exists.

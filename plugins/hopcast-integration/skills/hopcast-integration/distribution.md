@@ -1,10 +1,12 @@
 # Getting the Hopcast SDK and the SDK key
 
-> **Release status — 0.6.0 is published (2026-11-04):** iOS tag `0.6.0` +
-> GitHub Release asset on `Hopcast/hopcast-sdk-ios`, Maven version `0.6.0` in
-> `Hopcast/hopcast-sdk-android`, tag `0.6.0` on `Hopcast/hopcast-sdk-flutter`.
-> Previous versions (iOS `0.4.1`, Android `0.5.2`, Flutter `0.4.1`) stay
-> resolvable for apps not migrated yet.
+> **Release status:** iOS tag `0.7.0` + GitHub Release asset on
+> `Hopcast/hopcast-sdk-ios` (Watch Together; includes the 0.6.1 kill switch).
+> Android Maven `0.6.0` in `Hopcast/hopcast-sdk-android` and tag `0.6.0` on
+> `Hopcast/hopcast-sdk-flutter` (published 2026-11-04) are unchanged: Android
+> and Flutter 0.7.x is coming. iOS `0.6.0` and the previous versions (iOS
+> `0.4.1`, Android `0.5.2`, Flutter `0.4.1`) stay resolvable for apps not
+> migrated yet. The Flutter plugin 0.6.0 still wraps the native iOS 0.6.0.
 > Never point the app at a local build, `mavenLocal()` or a private repository.
 
 ## Access model: the key is the gate
@@ -14,7 +16,9 @@ no git access to request. What unlocks them is the **SDK key** (`pk_live_…`).
 
 - Until `provision(sdkKey, userId)` has succeeded with a valid key, every SDK
   call is a silent no-op.
-- Hopcast can revoke a key from the console at any time.
+- Hopcast can revoke a key from the console at any time. On iOS (0.6.1+) the
+  SDK then switches itself off on the enrolled phones (kill switch,
+  `platforms/ios.md`); a new key shipped in an app update revives it.
 
 So the only credential to obtain is the key.
 
@@ -35,13 +39,13 @@ missing, stop and ask the developer for it. Never invent one.
 |---|---|
 | Package URL | `https://github.com/Hopcast/hopcast-sdk-ios` |
 | Product / module | `HopcastKit` (`import HopcastKit`) |
-| Version rule | `exact: "0.6.0"` (pre-1.0 minors may change experimental APIs) |
+| Version rule | `exact: "0.7.0"` (pre-1.0 minors may change experimental APIs) |
 | Min | iOS 14 (Flutter plugin: iOS 15), Xcode 15+ |
 | Auth | none |
 
 The repository's `Package.swift` declares a `binaryTarget(url:checksum:)`: the
-`HopcastKit.xcframework.zip` is an asset of the GitHub Release `0.6.0`
-(`https://github.com/Hopcast/hopcast-sdk-ios/releases/download/0.6.0/HopcastKit.xcframework.zip`),
+`HopcastKit.xcframework.zip` is an asset of the GitHub Release `0.7.0`
+(`https://github.com/Hopcast/hopcast-sdk-ios/releases/download/0.7.0/HopcastKit.xcframework.zip`),
 and SwiftPM downloads it and verifies its checksum. The app only adds the
 package. Never download the zip by hand, vendor it, or edit the checksum: a
 checksum mismatch means a wrong or tampered asset; contact Hopcast.
@@ -50,7 +54,7 @@ How to add it depends on the project type:
 
 1. **`Package.swift` project**: add it to `dependencies`:
    ```swift
-   .package(url: "https://github.com/Hopcast/hopcast-sdk-ios", exact: "0.6.0")
+   .package(url: "https://github.com/Hopcast/hopcast-sdk-ios", exact: "0.7.0")
    ```
    Then add it to the target:
    ```swift
@@ -63,7 +67,7 @@ How to add it depends on the project type:
    packages:
      HopcastKit:
        url: https://github.com/Hopcast/hopcast-sdk-ios
-       exactVersion: 0.6.0
+       exactVersion: 0.7.0
    targets:
      App:
        dependencies:
@@ -73,7 +77,7 @@ How to add it depends on the project type:
    about 30 seconds:
    1. **File → Add Package Dependencies…**
    2. Paste `https://github.com/Hopcast/hopcast-sdk-ios`.
-   3. Choose "Exact Version" `0.6.0`.
+   3. Choose "Exact Version" `0.7.0`.
    4. Add `HopcastKit` to the app target.
 
    Wait for confirmation before continuing. Edit `project.pbxproj` by hand only

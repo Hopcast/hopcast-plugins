@@ -6,13 +6,13 @@
   },
   "metadata": {
     "description": "Official Hopcast plugins for coding agents.",
-    "version": "1.5.0"
+    "version": "1.6.0"
   },
   "plugins": [
     {
       "name": "hopcast-integration",
       "source": "./plugins/hopcast-integration",
-      "description": "Integrate the Hopcast device-to-device file-sharing SDK 0.6.0 (Flutter, iOS, Android; offline, online, hybrid; Bluetooth LE + Wi-Fi, iPhone ↔ Android).",
+      "description": "Integrate the Hopcast device-to-device file-sharing SDK (iOS 0.7.0, Flutter and Android 0.6.0; offline, online, hybrid; Bluetooth LE + Wi-Fi, iPhone ↔ Android), including Watch Together (synced group playback) on iOS.",
       "category": "development"
     }
   ]

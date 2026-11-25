@@ -1,11 +1,11 @@
 {
   "name": "hopcast-integration",
-  "version": "1.5.0",
-  "description": "Integrate the Hopcast device-to-device file-sharing SDK 0.6.0 into Flutter, native iOS or native Android apps (offline, online and hybrid modes; Bluetooth LE + Wi-Fi, iPhone ↔ Android).",
+  "version": "1.6.0",
+  "description": "Integrate the Hopcast device-to-device file-sharing SDK into Flutter, native iOS or native Android apps (offline, online and hybrid modes; Bluetooth LE + Wi-Fi, iPhone ↔ Android), plus Watch Together (synced group playback) and the key-revocation kill switch on iOS 0.7.0 (Android and Flutter 0.6.0).",
   "author": {
     "name": "Hopcast",
     "email": "contact@hopcast.io"
   },
   "homepage": "https://console.hopcast.io",
-  "keywords": ["hopcast", "sdk", "d2d", "peer-to-peer", "file-sharing", "bluetooth", "ble", "flutter", "ios", "android"]
+  "keywords": ["hopcast", "sdk", "d2d", "peer-to-peer", "file-sharing", "bluetooth", "ble", "flutter", "ios", "android", "watch-together", "synced-playback"]
 }

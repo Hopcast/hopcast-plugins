@@ -370,6 +370,15 @@ platform-specific in the native SDK. Track your own sends through `transferEvent
 `trySendFiles` / `sendFiles` returned. Never reach native APIs through a custom
 platform channel.
 
+## Not in `hopcast_flutter` 0.6.0
+
+The Dart API has neither the **key-revocation kill switch** (native iOS 0.6.1+:
+`isDisabled`, `SdkDisabledListener`) nor **Watch Together** (native iOS 0.7.0;
+Android and Flutter: coming in 0.7.x). Do not call native iOS APIs through a
+custom platform channel to get them, and do not invent Dart equivalents. A
+revoked key is still refused by `provision`: handle a `provision` failure by
+hiding the sharing UI. Native iOS apps: `platforms/ios.md`, `watch-together.md`.
+
 ## Mobile hotspot (Android)
 
 A phone with Wi-Fi tethering on cannot create the Wi-Fi Direct link, so large

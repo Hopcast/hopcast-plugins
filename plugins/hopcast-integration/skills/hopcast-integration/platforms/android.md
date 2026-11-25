@@ -500,6 +500,15 @@ sealed class HopcastIdentityException : Exception {   // fr.hopcast.sdk
 }
 ```
 
+## Not in Android 0.6.0
+
+Android 0.6.0 has neither the **key-revocation kill switch** (iOS 0.6.1+,
+`isDisabled` / `SdkDisabledListener`) nor **Watch Together** (iOS 0.7.0;
+"Watch Together on Android: coming in 0.7.x"). Do not write code for them on
+Android. A revoked key is still refused at `provision`; plan the same
+hide-the-feature UI path for `provision` failures (`troubleshooting.md`).
+Mixed iPhone + Android Watch Together groups: `watch-together.md`.
+
 ## Android-specific behaviour
 - Received files are written to `cacheDirectory/<transferId>/<fileName>`. Use
   `FileCompleted.localPath` and move the file out.
