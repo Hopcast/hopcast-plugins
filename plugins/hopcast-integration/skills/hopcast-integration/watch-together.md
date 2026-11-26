@@ -35,9 +35,13 @@ rate for everyone.
   downloaded about once for the whole group. For a local file, the host's copy
   is never modified or uploaded; guests receive copies from nearby devices.
   Received media is checked before it is used.
-- **Resilient to the host leaving.** If the leading device leaves, locks or
-  goes out of range, playback continues and another participant takes the lead
-  within seconds. The original host can come back and take the lead again.
+- **Resilient to the host leaving.** If the leading device leaves the session
+  (`leave()`), it hands the lead over at once: the others get `masterChanged`,
+  with no `hostLost` and no pause. If it locks, crashes or goes out of range,
+  playback continues and another participant takes the lead within seconds.
+  The original host can come back and take the lead again.
+- **Anyone can stop for everyone.** `session.end()` works from any participant
+  (host, lead or guest); the others learn who stopped.
 - **Credentials stay on the device.** HTTP headers (an authorization token)
   go only to the origin, never to other participants, and are never logged.
   Each guest uses its own URL and credentials for the same media.
@@ -96,22 +100,29 @@ session = try WatchTogether.host(source: .file(fileURL), media: media, listener:
 - One session per device at a time (`alreadyInSession`). `metadata` is an
   opaque app payload (for example an item id) delivered with the invitation.
 - `listener` is held weakly: keep the controller alive.
-- `session.end()` ends it for everyone; `session.leave()` leaves while the
-  others keep watching.
+- `session.end()` stops playback for everyone (any participant can call it);
+  `session.leave()` takes only this device out while the others keep watching.
+  See "Leave vs stop for everyone" below.
 
 ## Step 3 — Invitations and join
 
 ```swift
 try WatchTogether.setInvitationListener(banner)   // nil to stop; held weakly
 // WatchTogetherInvitationListener: onInvitation(_:), onInvitationWithdrawn(_:)
-// WatchTogether.invitations: nearby sessions known right now
+// WatchTogether.invitations: EVERY nearby session known right now, in discovery order
 
 session = try WatchTogether.join(invitation, listener: self)
 ```
 
-- An invitation carries `hostName`, `title`, `duration`, the host's `metadata`,
-  `isServerStream` and `sourceGroupId`. Use `metadata` to check the guest owns
-  the same content.
+- An invitation carries `hostName`, `title`, `duration`, `participantCount`
+  (devices in the session, the leading one included; `nil` when unknown), the
+  host's `metadata`, `isServerStream` and `sourceGroupId`. Use `metadata` to
+  check the guest owns the same content.
+- **Show every nearby invitation, not just the first.** Several sessions can
+  run nearby at once. On each `onInvitation` / `onInvitationWithdrawn`, re-read
+  `WatchTogether.invitations` and render them all: a single banner when there is
+  one, a list when there are several ("Alice is watching *Movie* · 3 devices").
+  Never auto-join `invitations.first`.
 - `join` throws `invitationExpired` when the session is already gone.
 - **Automatic connections.** While a device hosts, takes part in or listens for
   sessions, the SDK connects to nearby Watch Together devices by itself:
@@ -207,26 +218,47 @@ Other options (`WatchTogetherOptions`): `cacheDirectory`, `keepCacheOnEnd`
 | `.active` | Playing together. | |
 | `.hostLost` | The leading device is unreachable. Playback **continues**. | Optionally "reconnecting…". |
 | `.needsServerOrSamePlatformPeer` | This device cannot receive the media (see limits). Control still works. | "Move closer to a device that has the video", or enable a server source. |
-| `.ended(reason)` | `.left`, `.endedByHost`, `.sdkDisabled`, `.failed(error)`. | `session.detach()`, leave the player screen. |
+| `.ended(reason)` | `.left` (this device left), `.endedBy(participantId:name:)` (another participant stopped playback for everyone), `.sdkDisabled`, `.failed(error)`. | `session.detach()`, leave the player screen; for `.endedBy` show "\(name) stopped playback". |
 
 Events (`onEvent`): `participantJoined`, `participantLeft`, `hostLost`,
 `hostRecovered`, `masterChanged(participantId:isLocal:)`, `stalled(seconds:)`,
 `resynced`, `serverSourceEnabled`, `serverSourceFailed`, `complete` (this
 device holds the whole media).
 
-- **Host lost → master changed.** `hostLost` then, within seconds,
+- **Leader leaves → master changed at once.** When the leading device calls
+  `leave()`, the others get `masterChanged` immediately: no `hostLost`, no grace
+  period, playback does not pause.
+- **Leader lost → master changed.** When the leading device disappears without
+  leaving (locked, crashed, out of range): `hostLost` then, within seconds,
   `masterChanged` (state back to `.active`; `session.isMaster` is `true` on the
   new leader), or `hostRecovered` if the leader came back in time. Nothing is
   required from the app beyond updating its UI.
 - The original host that returns rejoins as a normal participant; call
   `session.claimMaster()` on it ("Resume control" button) to lead again.
-- If the host calls `end()`, everyone gets `.ended(.endedByHost)`; if it
-  `leave()`s or just disappears, the others keep watching.
+- If any participant calls `end()`, everyone else gets
+  `.ended(.endedBy(participantId:name:))` and this device `.ended(.left)`; if
+  the host `leave()`s or just disappears, the others keep watching.
 - Keep an `@unknown default` in every `switch` over these public enums.
 - **Foreground**: call `session.resumeAfterForeground()` every time the app
   becomes active again. Watch Together is a foreground feature: do not rely on
   a session surviving a long time in the background; leave sessions the app no
   longer displays.
+
+## Offer two actions: leave the session vs stop playback for everyone
+
+Every player screen in a session needs **two distinct actions**, on every
+device (host and guests alike):
+
+| Action | Call | Effect |
+|---|---|---|
+| **Leave** ("Leave the session") | `session.leave()` | Only this device stops. The others keep watching. If this device was leading, it hands the lead over **at once**: the others get `masterChanged`, with no `hostLost` and no pause. |
+| **Stop for everyone** ("Stop playback for everyone") | `session.end()` | Playback stops on every device. Any participant can do it. The others get `.ended(.endedBy(participantId:name:))`: show "\(name) stopped playback". |
+
+- Closing the player is **not** automatically "stop for everyone": decide which
+  one the close button means, and make the other one reachable (for example a
+  confirmation sheet with both choices).
+- Do not wait for `hostLost` after a leader's `leave()`: it does not happen.
+  `hostLost` only means the leader disappeared without leaving.
 
 ## Step 7 — Counters and statistics
 
@@ -252,10 +284,12 @@ device holds the whole media).
   device in that situation reports `.needsServerOrSamePlatformPeer`.
 - **One session per device** at a time. Sources: a local file, or an HTTP(S)
   origin that honours byte ranges.
-- Validated on simulators and unit tests; **not yet validated on real devices**
-  for multi-device radio behaviour, long background suspension, VLCKit and
-  mixed iPhone / Android sessions. Tell the developer to test their own
-  scenarios on real devices.
+- Validated with unit tests, on simulators and on three real iPhones (local
+  file, server stream, host leaving, stop for everyone from the host or a
+  guest, two sessions nearby). **Not yet validated on real devices**: more than
+  two devices in one session, long background suspension and mixed iPhone /
+  Android sessions. Tell the developer to test their own scenarios on real
+  devices.
 - Revoked SDK key: the session ends with `.ended(.sdkDisabled)` and later
   calls throw `sdkDisabled` (`platforms/ios.md`, "Key revocation").
 

@@ -218,7 +218,11 @@ Go through this checklist and tell the developer the result:
       opened **before** `attach(player:)`; adapter kept strongly;
       `setRate` never changes play/pause; player controls routed through the
       session; `.hostLost`, `.needsServerOrSamePlatformPeer` and `.ended`
-      handled with an `@unknown default`; `resumeAfterForeground()` on
+      handled with an `@unknown default` (`.ended(.endedBy(participantId:name:))`
+      shows who stopped); two distinct actions, "Leave" (`leave()`) and "Stop
+      for everyone" (`end()`, any participant); every nearby invitation shown
+      (a list when there are several, with `participantCount`), not just the
+      first; `resumeAfterForeground()` on
       `didBecomeActive`; `setInvitationListener(nil)` and `leave()` when the
       screen goes away; no secrets in `metadata`.
 - [ ] Versions: iOS `0.7.0`, Android `0.6.0`, Flutter `ref: 0.6.0`. No Hopcast-specific R8 rule

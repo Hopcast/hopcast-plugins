@@ -135,12 +135,20 @@ final class WatchTogetherManager: NSObject, ObservableObject,
         invitations = []
     }
 
+    /// Re-read the whole list: several sessions can run nearby. Show them ALL (one banner, or a list
+    /// when there are several), in this order (discovery order). Never auto-join `invitations.first`.
     func onInvitation(_ invitation: WatchTogetherInvitation) {
-        invitations = WatchTogether.invitations          // "\(hostName) is watching \(title): Join"
+        invitations = WatchTogether.invitations
     }
 
     func onInvitationWithdrawn(_ invitation: WatchTogetherInvitation) {
         invitations = WatchTogether.invitations          // session ended or host out of range
+    }
+
+    /// Row label, e.g. "Alice is watching Movie · 3 devices".
+    func label(for invitation: WatchTogetherInvitation) -> String {
+        let count = invitation.participantCount.map { " · \($0) device\($0 == 1 ? "" : "s")" } ?? ""
+        return "\(invitation.hostName) is watching \(invitation.title)\(count)"
     }
 
     // MARK: Host
@@ -220,10 +228,14 @@ final class WatchTogetherManager: NSObject, ObservableObject,
     /// The original host that came back takes the lead again.
     func resumeControl() { session?.claimMaster() }
 
-    /// Leave: the others keep watching.
+    // Offer BOTH actions on the player screen, on every device (host and guests):
+
+    /// "Leave the session": only this device stops; the others keep watching. If this device was
+    /// leading, the lead passes to another participant at once (they get masterChanged, no hostLost).
     func leave() { session?.leave() }
 
-    /// Host only in practice: ends the session for everyone.
+    /// "Stop playback for everyone": any participant can. The others end with
+    /// `.ended(.endedBy(participantId:name:))`; this device with `.ended(.left)`.
     func endForEveryone() { session?.end() }
 
     // MARK: WatchTogetherListener
@@ -252,8 +264,16 @@ final class WatchTogetherManager: NSObject, ObservableObject,
             self.session = nil
             participants = []
             statusMessage = nil
-            if case .failed(let error) = reason { lastError = "Session failed: \(error)" }
-            // .sdkDisabled: the key was revoked, hide the Watch Together UI.
+            switch reason {
+            case .endedBy(_, let name):
+                statusMessage = "\(name) stopped playback."   // someone chose "Stop for everyone"
+            case .failed(let error):
+                lastError = "Session failed: \(error)"
+            case .left, .sdkDisabled:
+                break                                         // .sdkDisabled: hide the Watch Together UI
+            @unknown default:
+                break
+            }
         @unknown default:
             break
         }
@@ -267,7 +287,7 @@ final class WatchTogetherManager: NSObject, ObservableObject,
     func onEvent(_ session: WatchTogetherSession, event: WatchTogetherEvent) {
         switch event {
         case .hostLost:
-            statusMessage = "Reconnecting…"
+            statusMessage = "Reconnecting…"          // leader vanished; NOT sent when it left with leave()
         case .hostRecovered:
             statusMessage = nil
         case .masterChanged(_, let isLocal):

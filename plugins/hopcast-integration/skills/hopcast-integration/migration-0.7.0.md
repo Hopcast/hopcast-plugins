@@ -48,13 +48,21 @@ Use this when the project already pins iOS `HopcastKit` **0.6.0** (or 0.6.1).
    `setWatchTogetherEnabled(true)` on every `build()`, provisioned SDK,
    `startSharing()`, then host / invitations / join, the playback URL in the
    app's player with an adapter, events, `resumeAfterForeground()`. Reference
-   code: `examples/ios/WatchTogetherManager.swift`.
+   code: `examples/ios/WatchTogetherManager.swift`. In particular:
+   - offer **two actions** on the player screen: "Leave" (`session.leave()`,
+     only this device; a leader hands the lead over at once) and "Stop for
+     everyone" (`session.end()`, available to any participant);
+   - handle `.ended(.endedBy(participantId:name:))` ("Léa stopped playback");
+     any participant can stop playback, not only the host;
+   - show **every** nearby invitation from `WatchTogether.invitations`
+     (discovery order; a list when there are several), with
+     `participantCount` when it is not `nil`.
 4. **Flutter apps**: nothing changes. `hopcast_flutter` 0.6.0 still wraps the
    native iOS 0.6.0 and has no Watch Together or kill-switch API. Do not
    bypass the plugin with native calls.
 5. **Android apps**: nothing changes (0.6.0).
 6. **Mixed groups**: Watch Together sessions mixing iPhone and Android phones
    need a media server reachable by both platforms; see `watch-together.md`.
-7. **Test on real devices**: Watch Together multi-device behaviour, long
-   background suspension, VLC and mixed iPhone + Android sessions are not yet
+7. **Test on real devices**: more than two devices in one session, long
+   background suspension and mixed iPhone + Android sessions are not yet
    validated on real devices.
