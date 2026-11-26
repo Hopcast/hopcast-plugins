@@ -96,8 +96,9 @@ Release checklist:
 
 The `examples/` sources are compile-checked against the real SDKs (`flutter
 analyze`, `xcodebuild`, Gradle). Re-check them after every SDK API change. As
-of v1.6.0, `examples/ios/WatchTogetherManager.swift` was type-checked against
-the iOS 0.7.0 sources; the other examples were last checked against iOS 0.4.1 /
+of v1.6.0, the iOS examples (`examples/ios/WatchTogetherManager.swift`,
+`examples/ios/HopcastManager.swift`) compile and link against the iOS 0.7.0
+release binary; the other examples were last checked against
 Android 0.5.2 / Flutter 0.4.1 (APIs kept by 0.6.0); re-run the checks against
 the published releases.
 
