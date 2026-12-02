@@ -1,4 +1,6 @@
-// Reference integration of Watch Together (HopcastKit 0.7.0, iOS only).
+// Reference integration of Watch Together on iOS (HopcastKit 0.7.2; the API is
+// unchanged since 0.7.0). Interoperable with Android 0.7.2, whose equivalent is
+// examples/android/WatchTogetherManager.kt.
 // Read watch-together.md first. Copy into the host app and adapt the ADAPT spots.
 //
 // Prerequisites (platforms/ios.md): the SDK is provisioned, built in

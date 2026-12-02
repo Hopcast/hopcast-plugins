@@ -1,6 +1,6 @@
 # iOS (native) — HopcastKit setup
 
-Supports **offline, online and hybrid** modes. `HopcastKit` 0.7.0, iOS 14+
+Supports **offline, online and hybrid** modes. `HopcastKit` 0.7.2, iOS 14+
 (Xcode 27 requires an app deployment target of iOS 15+), Xcode 15+, Swift 5.9. Module: `import HopcastKit`. Every entry point is static
 on the `HopcastSDK` facade. Transports, background and limits: `transports.md`.
 
@@ -11,7 +11,7 @@ credentials. It covers three project types: `Package.swift`,
 XcodeGen/Tuist, and a plain `.xcodeproj`.
 
 ```swift
-.package(url: "https://github.com/Hopcast/hopcast-sdk-ios", exact: "0.7.0")
+.package(url: "https://github.com/Hopcast/hopcast-sdk-ios", exact: "0.7.2")
 // target dependency:
 .product(name: "HopcastKit", package: "hopcast-sdk-ios")
 ```
@@ -19,9 +19,14 @@ XcodeGen/Tuist, and a plain `.xcodeproj`.
 The binary ships without doc comments. The API semantics are described in this
 skill, so rely on it rather than on Xcode quick help.
 
-0.7.0 keeps every 0.6.x declaration and adds **Watch Together** (opt-in,
-`watch-together.md`) on top of the 0.6.1 **key-revocation kill switch**
-(section "Key revocation" below). No new `Info.plist` key.
+0.7.x keeps every 0.6.x declaration and adds **Watch Together** (opt-in,
+`watch-together.md`, interoperable with Android 0.7.2) on top of the 0.6.1
+**key-revocation kill switch** (section "Key revocation" below). No new
+`Info.plist` key. 0.7.2 changes no declaration: it fixes sending to a
+discovered, not-yet-connected neighbour (below, "Sending to a discovered
+neighbour") and ships Watch Together fixes (stable leadership when some phones
+only reach other guests, no false "host lost", split-brain convergence, synced
+pause / seek frames, lower memory and network use).
 
 ## Step 2 — Info.plist (checked by `build()`)
 
@@ -162,6 +167,31 @@ func send(_ file: URL, to peer: Neighbor) {
 }
 ```
 
+**Sending to a discovered neighbour (0.7.2).** Send straight to an
+`endpointId` from `onNeighborsChanged`: **no `inviteNeighbors` first**.
+
+| Recipient at the call | 0.6.0 – 0.7.0 | 0.7.2 |
+|---|---|---|
+| Connected | sent | sent (unchanged) |
+| Discovered, not connected | `refused(.noConnectedRecipient)` (if no recipient connected) | the SDK connects to it, `.started(transferId)`, sent once linked; not linked within **25 s** → `.failed` + `transferFailed(.connectionTimeout)` for that recipient |
+| Unknown or lost (out of range) | skipped; `refused(.noConnectedRecipient)` if nothing else | unchanged: refused immediately |
+
+- `noConnectedRecipient` now means "no id is connected or known". Handle
+  `transferFailed(.connectionTimeout)` per recipient ("could not reach",
+  offer a retry); `.started` no longer means "the peer is connected".
+- A mixed send (some recipients connected, some not) leaves once, for all,
+  when every recipient is linked or after 25 s: connected recipients may wait
+  up to 25 s. Send separately if that matters.
+- `tooLargeForBluetooth` for a not-yet-linked recipient is decided once linked
+  (`transferFailed(.tooLargeForBluetooth)`). `cancelTransfer` during the wait
+  reports only `.cancelled`.
+- `inviteNeighbors` stays available, e.g. to pre-connect before `sendBytes`
+  (connected neighbours only). Apps that invite and wait for `.established`
+  keep working.
+- Sender-side change: a 0.6.x / 0.7.0 sender keeps the old behaviour. Android
+  0.7.2 behaves the same, except that a lost but remembered peer waits the
+  25 s and then fails, instead of being refused at once.
+
 Before sending media, `peerInfo(endpointId:)` tells the app what will happen:
 `maxFileBytes` (cap now; `nil` = Wi-Fi open) and `canUpgradeToWifi` (`true` =
 a larger send waits for Wi-Fi; `false` = refused). Show
@@ -206,7 +236,7 @@ static func builder(deviceId: String, cacheDirectory: URL) -> Builder
 //   setOnlineConfig(_ config: OnlineConfig)     REQUIRED for .onlineOnly/.hybrid — use OnlineConfig()
 //   setBluetoothMaxFileBytes(_ bytes: Int)      0.6.0; default 262_144, clamped 0…2_097_152
 //   setBackgroundWifiUpgrade(_ enabled: Bool)   0.6.0; default true (~25 s Wi-Fi window on a Bluetooth wake)
-//   setWatchTogetherEnabled(_ enabled: Bool)   0.7.0; default false (opt-in, watch-together.md)
+//   setWatchTogetherEnabled(_ enabled: Bool)   0.7.0+; default false (opt-in, watch-together.md)
 //   setOfflineTransport(_:)                     DEPRECATED: migration escape hatch only (migration-0.6.0.md)
 //   build()                                     missing requirements → no engine + integrationError
 //   buildOrThrow() throws                       0.6.0; throws HopcastIntegrationError
@@ -235,7 +265,7 @@ static func enableOnlineMode();   static func disableOnlineMode()
 ```swift
 static func startSharing(listener: DeviceDiscoveryListener? = nil)  // = set discovery listener + enableOfflineMode
 static func stopSharing()
-static func inviteNeighbors(endpointIds: [String])
+static func inviteNeighbors(endpointIds: [String])   // optional since 0.7.2 (pre-connect)
 static func acceptInvitation(endpointId: String)
 static func rejectInvitation(endpointId: String)
 @discardableResult static func trySendFiles(endpointIds: [String], files: [URL], metadata: Data? = nil) -> SendFilesResult   // 0.6.0
@@ -371,8 +401,8 @@ if !HopcastSDK.isProvisioned {
   the network at least once is switched off within about 24 hours; a phone that
   never gets network again keeps working offline, a known limit.
 - Nothing sensitive is logged (neither the key nor tokens).
-- Android and Flutter: not available in 0.6.0 (planned); do not write this
-  code there.
+- Android 0.7.2 has the same kill switch (`platforms/android.md`). Flutter:
+  see `platforms/flutter.md` ("Not in `hopcast_flutter` 0.7.2").
 
 ## iOS-specific behaviour
 - Received files are written to `cacheDirectory/<transferId>/<fileName>`. Use
@@ -385,7 +415,7 @@ if !HopcastSDK.isProvisioned {
   `HopcastDiagnosticLogs = true`). Never ship or archive an app linked to it.
 - A force-quit app (swiped away) is not relaunched by Bluetooth until the user
   opens it again.
-- Testing needs **two physical iPhones** (plus an Android phone on 0.6.0 for
+- Testing needs **two physical iPhones** (plus an Android phone on 0.7.2 for
   cross-platform tests).
 - Xcode 27 notes seen on partner apps: deployment target iOS 15+; some
   third-party packages may fail to build (not Hopcast-related).

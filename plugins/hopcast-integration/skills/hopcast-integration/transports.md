@@ -1,7 +1,9 @@
-# Transports, background, limits and typed sends (0.6.0)
+# Transports, background, limits and typed sends (0.6.0+)
 
-Applies to iOS `HopcastKit` 0.6.0 and 0.7.0 (unchanged), Android
-`fr.hopcast:sdk-hopcast-android` 0.6.0 and `hopcast_flutter` 0.6.0. Read it whenever the app must reach the
+Applies to iOS `HopcastKit` 0.6.0 – 0.7.2, Android
+`fr.hopcast:sdk-hopcast-android` 0.6.0 – 0.7.2 and `hopcast_flutter` 0.6.0 –
+0.7.2 (transports unchanged since 0.6.0; 0.7.2 changes only the send to a
+discovered, not-yet-connected recipient). Read it whenever the app must reach the
 other platform, work in the background, or send media.
 
 ## The principle: the SDK proposes, the app decides
@@ -22,7 +24,7 @@ logic.
 
 ## Transports: one automatic mode
 
-There is **nothing to choose**. Every 0.6.0 SDK runs one automatic mode:
+There is **nothing to choose**. Every 0.6.0+ SDK runs one automatic mode:
 
 - **Bluetooth LE** for discovery, wake-up, messages (`sendBytes`) and small
   files (≤ the Bluetooth cap);
@@ -128,10 +130,17 @@ route is decided per recipient **before** anything is created:
 | Bluetooth only, total ≤ `maxFileBytes` | `started`, over Bluetooth |
 | Bluetooth only, total > cap, `canUpgradeToWifi` (same platform) | `started`; a `pending` wakes the peer, the sender gets `onOutgoingPendingPayload`, the invitation leaves over Wi-Fi when it comes up (state stays `invited`; `connectionTimeout` after 10 min) |
 | Bluetooth only, total > cap, no Wi-Fi possible (**iPhone ↔ Android**, Wi-Fi off, Android API < 29) | **`refused(tooLargeForBluetooth)`**. One such recipient refuses the whole call |
-| Not connected | `refused(noConnectedRecipient)` |
+| Discovered (known) but not connected | **0.7.2:** the SDK connects to it itself; `started`, then routed as above once linked. Not linked within **25 s** → `failed` + `transferFailed(connectionTimeout)` for that recipient. Exception: on iOS a lost (out-of-range) peer is refused immediately; on Android a lost but remembered peer waits the 25 s, then fails. (0.6.x / 0.7.0 senders: `refused(noConnectedRecipient)`.) |
+| No id connected or known | `refused(noConnectedRecipient)` |
 | SDK not provisioned / not built | `refused(notReady)` |
 | No readable file | `refused(sourceUnreadable)` |
 
+- No `inviteNeighbors` before sending (0.7.2): it is only a way to
+  pre-connect. A mixed send (some recipients connected, some not) waits for
+  the not-yet-linked ones (up to 25 s) before starting for everyone. The
+  Bluetooth cap of a recipient that is not linked yet may only be known once
+  linked: it then fails with `transferFailed(tooLargeForBluetooth)` instead of
+  a refusal.
 - `started(transferId)`: the outcome arrives **per recipient** on the transfer
   listener: `finished`, `cancelled`, or `failed` preceded by
   `transferFailed(reason)`. Flutter: `stateChanged` events
@@ -155,7 +164,7 @@ Typed failure reasons (`TransferErrorReason` / `HopcastTransferErrorReason`):
 after start), `storageFailure`, `payloadFailure` (link failure or 10 s
 watchdog), `tooLargeForBluetooth` (no Wi-Fi possible with that peer after the
 start), `cancelled`, `connectionTimeout` (a `pending` never got its Wi-Fi
-channel), `stalled` (Android), `backendError`, `controlChannelError`, `unknown`.
+channel; since 0.7.2 also "recipient not linked within 25 s"), `stalled` (Android), `backendError`, `controlChannelError`, `unknown`.
 Kotlin spells them `UPPER_SNAKE`.
 
 **Behaviour change:** a recipient that rejects the

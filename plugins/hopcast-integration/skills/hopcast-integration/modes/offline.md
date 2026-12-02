@@ -14,7 +14,7 @@ requestPermissions ─▶ build(deviceId, serviceId) ─▶ isProvisioned? ─�
                                                           ▼
                                                    startSharing
                                                           ▼
-                     send: resolve endpointIds fresh ─▶ sendFiles ─▶ progress … bulkFinished
+                     send: resolve endpointIds fresh ─▶ trySendFiles ─▶ (SDK links the peer) ─▶ progress … finished/failed
                      receive: invitation ─▶ accept/reject ─▶ progress … fileCompleted(localPath)
                                                           ▼
                                           teardown: cancel listeners ─▶ stopSharing ─▶ release
@@ -42,14 +42,29 @@ Rules the integration must respect:
    transfer. A large send to a same-platform peer reachable only over
    Bluetooth **waits for Wi-Fi**: show "waiting" on
    `onOutgoingPendingPayload` / `outgoingPendingPayloads`.
-8. **Send with `trySendFiles` (0.6.0) and handle every refusal.** A refusal
+8. **Send straight to a discovered neighbour: no invite first (0.7.2).**
+   `trySendFiles` / `sendFiles` connect on their own to a recipient that is
+   discovered but not linked yet: the send is accepted (`started` /
+   `Started`) and the transfer begins once linked. The wait is capped at
+   **25 s**; after that the recipient fails with `transferFailed`
+   `connectionTimeout` (iOS) / `CONNECTION_TIMEOUT` (Android): show "could not
+   reach" and offer a retry. `noConnectedRecipient` /
+   `NO_CONNECTED_RECIPIENT` now only means that no id is connected or known.
+   A mixed send (some recipients connected, some not) waits for the
+   not-yet-linked ones (up to 25 s) before starting for everyone.
+   `inviteNeighbors` stays available, only to pre-connect. On iOS a lost
+   (out-of-range) peer is refused immediately; on Android a lost but
+   remembered peer waits the 25 s, then fails. Sender-side change: a
+   0.6.x / 0.7.0 sender keeps the old behaviour (invite and wait for
+   `established` first).
+9. **Send with `trySendFiles` (0.6.0) and handle every refusal.** A refusal
    creates nothing and emits no event. `tooLargeForBluetooth` (typically
    iPhone ↔ Android, above 256 KiB) is an app decision: compress under
    `peerInfo(...).maxFileBytes`, send a thumbnail, or tell the user
    (`transports.md`). It can also arrive **after** the start as
    `transferFailed(tooLargeForBluetooth)`: handle both. Show peer names as
    `alias ?? displayName` (Flutter `peer.label`).
-9. A recipient that rejects ends in `failed` + `invitationRejected` (not
+10. A recipient that rejects ends in `failed` + `invitationRejected` (not
    `cancelled`); `cancelled` now only means `cancelTransfer` was called.
 
 ---
@@ -139,24 +154,26 @@ Platform setup: `platforms/flutter.md`.
 
 Use `examples/ios/HopcastManager.swift` with `mode: .offlineOnly`.
 
-**Neighbours are linked automatically over Bluetooth** (the 0.6.0 integration
-guide simply calls `inviteNeighbors` on every `onNeighborsChanged`) and
-`trySendFiles` can be called directly once the peer is connected. The Flutter
-plugin invites first for you. To control the connection explicitly in native
-code, it is two steps:
+**Send directly (0.7.2).** Call `trySendFiles` with an `endpointId` from the
+latest `onNeighborsChanged` snapshot. The SDK connects to the peer itself (the
+peer gets `onIncomingConnectionRequest` unless it auto-accepts connections),
+returns `.started(transferId)` and sends once linked:
 
 ```swift
-// 1. Connect: the peer gets onIncomingConnectionRequest (unless it auto-accepts connections)
-HopcastSDK.inviteNeighbors(endpointIds: [peer.endpointId])
-
-// 2. On ConnectionListener.onConnectionStateChanged(state: .established, neighbor: peer):
-HopcastSDK.sendFiles(endpointIds: [peer.endpointId], files: [fileURL])
+switch HopcastSDK.trySendFiles(endpointIds: [peer.endpointId], files: [fileURL]) {
+case .started(let id):  track(id)          // not linked within 25 s → transferFailed(.connectionTimeout)
+case .refused(let why): show(why)          // notReady, sourceUnreadable, tooLargeForBluetooth,
+                                           // noConnectedRecipient (peer no longer known / out of range)
+@unknown default:       break
+}
 ```
 
-`trySendFiles` returns a typed `.refused(reason)` when the recipient is not
-connected yet, the file cannot be read, the device is not ready, or the files
-exceed the Bluetooth cap with no possible Wi-Fi (`platforms/ios.md`). The example queues files until
-the connection is `.established`, then sends them.
+`trySendFiles` returns a typed `.refused(reason)` when no recipient is
+connected or known, the file cannot be read, the device is not ready, or the
+files exceed the Bluetooth cap of an already-connected peer with no possible
+Wi-Fi (`platforms/ios.md`). `inviteNeighbors(endpointIds:)` is optional: use it
+to open a link ahead of time (for example before `sendBytes`, which only
+reaches connected neighbours). The example's `send(_:to:)` does exactly this.
 
 Builder for offline-only:
 
@@ -185,12 +202,12 @@ Platform setup: `platforms/ios.md`.
 
 Use `examples/android/HopcastManager.kt` with `Mode.OFFLINE_ONLY`.
 
-It is the same two-step flow as on iOS. First connect with
-`HopcastSDK.inviteNeighbors(listOf(endpointId))`. Then, on
-`onConnectionStateChanged(CONNECTION_ESTABLISHED, peer)`, call
-`HopcastSDK.sendFiles(listOf(endpointId), files)` (or `trySendFiles`, typed,
-`platforms/android.md`). Bluetooth links are automatic; an unconnected
-recipient is refused with `NO_CONNECTED_RECIPIENT`.
+Same as iOS: call `HopcastSDK.trySendFiles(listOf(endpointId), files)` with a
+discovered `endpointId`, no invite first (0.7.2). The SDK links the peer, the
+send returns `Started`, and a peer not linked within 25 s fails with
+`TransferFailed(CONNECTION_TIMEOUT)`. `NO_CONNECTED_RECIPIENT` only when none
+of the ids is connected or known (`platforms/android.md`).
+`inviteNeighbors(listOf(endpointId))` is optional (pre-connect).
 
 Builder for offline-only:
 

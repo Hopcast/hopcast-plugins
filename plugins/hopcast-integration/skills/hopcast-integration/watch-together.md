@@ -1,14 +1,27 @@
-# Watch Together (iOS `HopcastKit` 0.7.0)
+# Watch Together (iOS `HopcastKit` 0.7.2, Android `sdk-hopcast-android` 0.7.2)
 
 Read this when the developer wants **synced group playback / co-viewing**:
 nearby phones watching the same video or audio at the same position, with
 shared play, pause, seek and rate. Behaviour and public API only; the
 implementation is not documented and must not be guessed.
 
-**Availability.** iOS native only, from `HopcastKit` **0.7.0**. Android and
-Flutter (`hopcast_flutter`) stay on 0.6.0: Watch Together on Android is coming
-in 0.7.x. Do not invent a Flutter or Android API; say it is not available yet.
-Copy `examples/ios/WatchTogetherManager.swift` and adapt it.
+**Availability.** Native iOS and native Android:
+- **iOS** `HopcastKit` 0.7.0+ (target **0.7.2**, which brings Watch Together
+  fixes: stable leadership when some phones can only reach other guests, no
+  false "host lost", convergence when two devices took the lead, synced pause /
+  seek frames, lower memory and network use; no API change). Copy
+  `examples/ios/WatchTogetherManager.swift`.
+- **Android** `fr.hopcast:sdk-hopcast-android` **0.7.2** (first public 0.7.x),
+  package `fr.hopcast.sdk.watchtogether`, same concepts in idiomatic Kotlin
+  (section "Android API" below). Copy `examples/android/WatchTogetherManager.kt`.
+- iPhones and Android phones can share one session (interoperable): control
+  crosses platforms, media data does not (see the limits).
+- **Flutter** (`hopcast_flutter` 0.7.2) has **no** Watch Together API: do not
+  invent one, and do not reach the native APIs through a custom platform
+  channel. Say it is not available in Flutter.
+
+The steps below use the Swift names; the Android equivalents are listed in
+"Android API".
 
 ## When to use it
 
@@ -51,7 +64,8 @@ rate for everyone.
 ## Step 1 — Opt in and enable
 
 Watch Together is **off by default**. No new `Info.plist` key is needed: the
-iOS requirements of `platforms/ios.md` are enough.
+iOS requirements of `platforms/ios.md` are enough. Android: no new manifest
+entry either (the 0.6.0 requirements of `platforms/android.md` apply).
 
 1. `Builder.setWatchTogetherEnabled(true)` on **every** launch, in the same
    `build()` as the rest (in `application(_:didFinishLaunchingWithOptions:)`).
@@ -129,8 +143,10 @@ session = try WatchTogether.join(invitation, listener: self)
   `ConnectionListener.onIncomingConnectionRequest` is **not** called for them.
   Listen only while a screen can show the banner; call
   `setInvitationListener(nil)` and leave sessions when it goes away.
-- A device on 0.6.x keeps exchanging files with 0.7.0 devices, but does not
-  take part in Watch Together.
+- A device on 0.6.x keeps exchanging files with 0.7.x devices, but does not
+  take part in Watch Together. iOS 0.7.0 devices interoperate with 0.7.2 ones;
+  the 0.7.2 fixes apply fully when the devices involved run iOS 0.7.2 or
+  Android 0.7.2.
 
 ## Step 4 — Playback URL and player adapters
 
@@ -271,10 +287,73 @@ device (host and guests alike):
   `bytes`, and `flows` (who fed whom, `WatchTogetherFlow.originId` for the HTTP
   origin). `onParticipantsChanged` is not called for progress changes alone.
 
+## Android API (`fr.hopcast.sdk.watchtogether`, 0.7.2)
+
+Same behaviour and steps as above. Gradle (repository: `distribution.md`):
+
+```kotlin
+dependencies {
+    implementation("fr.hopcast:sdk-hopcast-android:0.7.2")
+    // Optional, only with Media3 / ExoPlayer: ready-made PlayerClock
+    implementation("fr.hopcast:sdk-hopcast-android-media3:0.7.2")
+    implementation("androidx.media3:media3-exoplayer:1.2.1")   // or the app's Media3 version
+}
+```
+
+- **Opt in**: `HopcastSDK.Builder(...).setWatchTogetherEnabled(true)` on every
+  `build()`, then `provision`, then `HopcastSDK.enableOfflineMode()` (or
+  `startSharing()`). Needs the automatic Bluetooth LE + Wi-Fi mode: with the
+  deprecated `NEARBY` transport every entry point throws `NotEnabled`.
+- **Main thread** for every call; every callback comes on the main thread.
+- Gating errors, in order: `WatchTogetherError.SdkDisabled`,
+  `NotProvisioned`, `NotEnabled`; `WatchTogether.isAvailable` sums them up.
+
+| Swift (iOS) | Kotlin (Android) |
+|---|---|
+| `WatchTogether.host(source:media:options:listener:)` | `WatchTogether.host(source, media, options = WatchTogetherOptions(), listener)` |
+| `.file(URL)` / `.http(WatchTogetherHTTPSource(url:headers:sourceGroupId:))` | `WatchTogetherSource.LocalFile(File)` / `WatchTogetherSource.Http(url: String, headers: Map<String,String>, sourceGroupId: String?)` |
+| `WatchTogetherMedia(title:duration:contentType:metadata:)` | `WatchTogetherMedia(title, duration: Double?, contentType: String?, metadata: ByteArray?)` |
+| `WatchTogether.maxMetadataBytes` | `WatchTogether.MAX_METADATA_BYTES` (16 384) |
+| `setInvitationListener(_:)` (held weakly), `invitations`, `join(_:options:listener:)`, `currentSession` | `setInvitationListener(l)`, `invitations`, `join(invitation, options, listener)`, `currentSession` |
+| `onPlaybackURLReady(_:url: URL)` | `onPlaybackUrlReady(session, url: String)`; also `session.playbackUrl` |
+| `session.attach(player:)`, `detach()`, `play()`, `pause()`, `seek(to:)`, `setRate(_:)` | `attach(player)`, `detach()`, `play()`, `pause()`, `seek(seconds)`, `setRate(rate)` (0 < rate ≤ 4) |
+| `enableServerSource(_:completion:)`, `claimMaster()`, `resumeAfterForeground()`, `leave()`, `end()` | `enableServerSource(source) { error -> }`, `claimMaster()`, `resumeAfterForeground()` (from `Activity.onStart`), `leave()`, `end()` |
+| `.preparing`, `.active`, `.hostLost`, `.needsServerOrSamePlatformPeer`, `.ended(reason)` | `WatchTogetherState.Preparing`, `Active`, `HostLost`, `NeedsServerOrSamePlatformPeer`, `Ended(reason)` |
+| `.left`, `.endedBy(participantId:name:)`, `.sdkDisabled`, `.failed(error)` | `WatchTogetherEndReason.Left`, `EndedBy(participantId, name)`, `SdkDisabled`, `Failed(error)` |
+| events `.hostLost`, `.masterChanged(participantId:isLocal:)`… | `WatchTogetherEvent.HostLost`, `MasterChanged(participantId, isLocal)`, `ParticipantJoined`, `ParticipantLeft`, `HostRecovered`, `Stalled(seconds)`, `Resynced`, `ServerSourceEnabled`, `ServerSourceFailed(error)`, `Complete` |
+| `PlayerClock` (`currentTime`, `isPlaying`, `isBuffering`, `play`, `pause`, `seek(to:)`, `setRate`) | `PlayerClock` (`currentTime: Double`, `isPlaying`, `isBuffering`, `play()`, `pause()`, `seek(seconds)`, `setRate(Float)`); `WatchTogetherCoarseClock` for players that report time a few times per second (libVLC) |
+| `AVPlayerClock` (example) | `fr.hopcast.sdk.watchtogether.media3.Media3PlayerClock(player)` from `sdk-hopcast-android-media3` |
+| `@unknown default` | an `else` branch in every `when` over the sealed classes |
+
+```kotlin
+val session = WatchTogether.join(invitation, WatchTogetherOptions(), object : WatchTogetherListener {
+    override fun onPlaybackUrlReady(session: WatchTogetherSession, url: String) {
+        player.setMediaItem(MediaItem.fromUri(url)); player.prepare()   // open the URL FIRST
+        session.attach(Media3PlayerClock(player))                       // then attach
+    }
+    override fun onStateChanged(session: WatchTogetherSession, state: WatchTogetherState) {
+        if (state is WatchTogetherState.Ended && state.reason is WatchTogetherEndReason.EndedBy)
+            toast("${(state.reason as WatchTogetherEndReason.EndedBy).name} stopped playback")
+    }
+})
+```
+
+- With a `PlayerView`, route its controls through the session: wrap the
+  player in a `ForwardingPlayer` whose `play()`, `pause()`, `seekTo()`,
+  `setPlaybackSpeed()` call the session, and give the plain player to
+  `Media3PlayerClock` (the example does this).
+- The playback URL is `http://127.0.0.1:<port>/…`: cleartext to `127.0.0.1`
+  must stay allowed (default; if the app's network security config forbids
+  cleartext, add a `domain-config` for `127.0.0.1`).
+- Local file: copy a `content://` document to app storage first.
+- While an invitation listener is set or a session runs, nearby Watch
+  Together devices connect without `ConnectionListener.onIncomingConnectionRequest`.
+- Data between Android phones uses Wi-Fi Direct / Aware: Wi-Fi on, no mobile
+  hotspot.
+
 ## Limits to tell the developer
 
-- **iOS only for now.** Android and Flutter stay on 0.6.0; Android support is
-  planned for 0.7.x.
+- **Native iOS and Android only.** Flutter has no Watch Together API.
 - **Media moves only over fast local links.** A device reachable only over
   Bluetooth gets playback control (and the session information) but no media.
 - **Mixed iPhone + Android groups**: playback control works across platforms,
@@ -284,14 +363,18 @@ device (host and guests alike):
   device in that situation reports `.needsServerOrSamePlatformPeer`.
 - **One session per device** at a time. Sources: a local file, or an HTTP(S)
   origin that honours byte ranges.
-- Validated with unit tests, on simulators and on three real iPhones (local
-  file, server stream, host leaving, stop for everyone from the host or a
-  guest, two sessions nearby). **Not yet validated on real devices**: more than
-  two devices in one session, long background suspension and mixed iPhone /
-  Android sessions. Tell the developer to test their own scenarios on real
-  devices.
-- Revoked SDK key: the session ends with `.ended(.sdkDisabled)` and later
-  calls throw `sdkDisabled` (`platforms/ios.md`, "Key revocation").
+- **A local file hosted on an iPhone cannot reach Android guests** (and the
+  reverse): host a server stream for mixed groups.
+- iOS: validated with unit tests, on simulators and on three real iPhones
+  (local file, server stream, host leaving, stop for everyone from the host or
+  a guest, two sessions nearby). Android 0.7.2: multi-phone radio behaviour and
+  long background suspension validated on JVM tests only. **Not yet validated
+  on real devices**: more than two devices in one session, long background
+  suspension and mixed iPhone / Android sessions. Tell the developer to test
+  their own scenarios on real devices.
+- Revoked SDK key: the session ends with `.ended(.sdkDisabled)` /
+  `Ended(SdkDisabled)` and later calls throw `sdkDisabled` / `SdkDisabled`
+  (`platforms/ios.md` / `platforms/android.md`, "Key revocation").
 
 ## Hard rules
 
@@ -299,7 +382,8 @@ device (host and guests alike):
   work internally, and never invent tuning parameters: only the API above
   exists.
 - Never put a token or header in the invitation `metadata` (it is shared with
-  nearby devices). Credentials belong in `WatchTogetherHTTPSource.headers`.
+  nearby devices). Credentials belong in `WatchTogetherHTTPSource.headers`
+  (Android: `WatchTogetherSource.Http.headers`).
 - Do not touch, strip or re-encode protected content: the app's player and
   licence flow stay as they are.
 - Do not add `onIncomingConnectionRequest` handling for Watch Together

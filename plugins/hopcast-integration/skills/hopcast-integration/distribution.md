@@ -1,13 +1,16 @@
 # Getting the Hopcast SDK and the SDK key
 
-> **Release status:** iOS tag `0.7.0` + GitHub Release asset on
-> `Hopcast/hopcast-sdk-ios` (Watch Together; includes the 0.6.1 kill switch).
-> Android Maven `0.6.0` in `Hopcast/hopcast-sdk-android` and tag `0.6.0` on
-> `Hopcast/hopcast-sdk-flutter` (published 2026-11-04) are unchanged: Android
-> and Flutter 0.7.x is coming. iOS `0.6.0` and the previous versions (iOS
-> `0.4.1`, Android `0.5.2`, Flutter `0.4.1`) stay resolvable for apps not
-> migrated yet. The Flutter plugin 0.6.0 still wraps the native iOS 0.6.0.
-> Never point the app at a local build, `mavenLocal()` or a private repository.
+> **Release status: 0.7.2 on all three channels.** iOS tag `0.7.2` + GitHub
+> Release asset on `Hopcast/hopcast-sdk-ios` (previous public iOS: 0.7.0),
+> Android Maven `0.7.2` in `Hopcast/hopcast-sdk-android` (+ optional
+> `sdk-hopcast-android-media3`; previous public Android: 0.6.0), and tag
+> `0.7.2` on `Hopcast/hopcast-sdk-flutter` (wraps the native SDKs 0.7.2).
+> Watch Together and the kill switch exist natively on iOS and Android; sends
+> link discovered peers by themselves (`migration-0.7.2.md`). Previous
+> versions (iOS `0.7.0` / `0.6.0`, Android `0.6.0`, Flutter `0.6.0`, and
+> iOS `0.4.1`, Android `0.5.2`, Flutter `0.4.1`) stay resolvable for apps not
+> migrated yet. Never point the app at a local build, `mavenLocal()` or a
+> private repository.
 
 ## Access model: the key is the gate
 
@@ -16,9 +19,10 @@ no git access to request. What unlocks them is the **SDK key** (`pk_live_…`).
 
 - Until `provision(sdkKey, userId)` has succeeded with a valid key, every SDK
   call is a silent no-op.
-- Hopcast can revoke a key from the console at any time. On iOS (0.6.1+) the
-  SDK then switches itself off on the enrolled phones (kill switch,
-  `platforms/ios.md`); a new key shipped in an app update revives it.
+- Hopcast can revoke a key from the console at any time. On iOS (0.6.1+) and
+  Android (0.7.2) the SDK then switches itself off on the enrolled phones
+  (kill switch, `platforms/ios.md`, `platforms/android.md`); a new key shipped
+  in an app update revives it.
 
 So the only credential to obtain is the key.
 
@@ -39,13 +43,13 @@ missing, stop and ask the developer for it. Never invent one.
 |---|---|
 | Package URL | `https://github.com/Hopcast/hopcast-sdk-ios` |
 | Product / module | `HopcastKit` (`import HopcastKit`) |
-| Version rule | `exact: "0.7.0"` (pre-1.0 minors may change experimental APIs) |
+| Version rule | `exact: "0.7.2"` (pre-1.0 minors may change experimental APIs) |
 | Min | iOS 14 (Flutter plugin: iOS 15), Xcode 15+ |
 | Auth | none |
 
 The repository's `Package.swift` declares a `binaryTarget(url:checksum:)`: the
-`HopcastKit.xcframework.zip` is an asset of the GitHub Release `0.7.0`
-(`https://github.com/Hopcast/hopcast-sdk-ios/releases/download/0.7.0/HopcastKit.xcframework.zip`),
+`HopcastKit.xcframework.zip` is an asset of the GitHub Release `0.7.2`
+(`https://github.com/Hopcast/hopcast-sdk-ios/releases/download/0.7.2/HopcastKit.xcframework.zip`),
 and SwiftPM downloads it and verifies its checksum. The app only adds the
 package. Never download the zip by hand, vendor it, or edit the checksum: a
 checksum mismatch means a wrong or tampered asset; contact Hopcast.
@@ -54,7 +58,7 @@ How to add it depends on the project type:
 
 1. **`Package.swift` project**: add it to `dependencies`:
    ```swift
-   .package(url: "https://github.com/Hopcast/hopcast-sdk-ios", exact: "0.7.0")
+   .package(url: "https://github.com/Hopcast/hopcast-sdk-ios", exact: "0.7.2")
    ```
    Then add it to the target:
    ```swift
@@ -67,7 +71,7 @@ How to add it depends on the project type:
    packages:
      HopcastKit:
        url: https://github.com/Hopcast/hopcast-sdk-ios
-       exactVersion: 0.7.0
+       exactVersion: 0.7.2
    targets:
      App:
        dependencies:
@@ -77,7 +81,7 @@ How to add it depends on the project type:
    about 30 seconds:
    1. **File → Add Package Dependencies…**
    2. Paste `https://github.com/Hopcast/hopcast-sdk-ios`.
-   3. Choose "Exact Version" `0.7.0`.
+   3. Choose "Exact Version" `0.7.2`.
    4. Add `HopcastKit` to the app target.
 
    Wait for confirmation before continuing. Edit `project.pbxproj` by hand only
@@ -91,7 +95,7 @@ Check the result with `xcodebuild -resolvePackageDependencies`, then build.
 
 | | |
 |---|---|
-| Coordinates | `fr.hopcast:sdk-hopcast-android:0.6.0` |
+| Coordinates | `fr.hopcast:sdk-hopcast-android:0.7.2` (+ optional `fr.hopcast:sdk-hopcast-android-media3:0.7.2` for Watch Together with Media3) |
 | Repository | `https://raw.githubusercontent.com/Hopcast/hopcast-sdk-android/main/maven` (a static Maven repo served from the public GitHub repo `Hopcast/hopcast-sdk-android`) |
 | Auth | none |
 
@@ -125,10 +129,17 @@ Check the result with `xcodebuild -resolvePackageDependencies`, then build.
    ```kotlin
    // app/build.gradle.kts
    dependencies {
-       implementation("fr.hopcast:sdk-hopcast-android:0.6.0")
+       implementation("fr.hopcast:sdk-hopcast-android:0.7.2")
        coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")   // mandatory
+       // Optional, only for Watch Together with Media3 / ExoPlayer (ready-made Media3PlayerClock):
+       // implementation("fr.hopcast:sdk-hopcast-android-media3:0.7.2")
+       // implementation("androidx.media3:media3-exoplayer:1.2.1")        // or the app's Media3 version
    }
    ```
+
+   The `-media3` artifact comes from the same repository. The core artifact
+   does not depend on Media3: apps without Watch Together, or with another
+   player, do not add it (`watch-together.md`).
 
 The SDK's transitive dependencies (Nearby, OkHttp, the MQTT client and its
 WebSocket transport `io.netty:netty-codec-http`, coroutines…) resolve
@@ -137,7 +148,8 @@ automatically from `google()` and `mavenCentral()`. Do not add
 POM missed it (online mode never reached `onCloudReady`). If the project pins
 0.5.1, upgrade and remove the manual dependency.
 
-Only `fr.hopcast:sdk-hopcast-android` is for apps. The
+Only `fr.hopcast:sdk-hopcast-android` (and, optionally,
+`fr.hopcast:sdk-hopcast-android-media3`) is for apps. The
 `fr.hopcast:sdk-hopcast-android-debug` diagnostic artifact (SDK logs) exists
 only in Hopcast's local builds for test devices: never depend on it, and never
 resolve `fr.hopcast` from `mavenLocal()` in an app.
@@ -153,8 +165,8 @@ or simply `./gradlew assembleDebug`.
 
 | | |
 |---|---|
-| Package | `hopcast_flutter` `0.6.0` |
-| Source | git repository `https://github.com/Hopcast/hopcast-sdk-flutter`, tag `0.6.0` (**not** published on pub.dev) |
+| Package | `hopcast_flutter` `0.7.2` |
+| Source | git repository `https://github.com/Hopcast/hopcast-sdk-flutter`, tag `0.7.2` (**not** published on pub.dev) |
 | Auth | none |
 
 ```yaml
@@ -163,14 +175,14 @@ dependencies:
   hopcast_flutter:
     git:
       url: https://github.com/Hopcast/hopcast-sdk-flutter
-      ref: 0.6.0
+      ref: 0.7.2
 ```
 
 Then run `flutter pub get`. Do **not** use `flutter pub add hopcast_flutter`
 without the git options: the package is not on pub.dev.
 
-The plugin brings both native SDKs 0.6.0, so there is nothing to add natively:
-- Android: the AAR `fr.hopcast:sdk-hopcast-android:0.6.0` is resolved from the
+The plugin brings both native SDKs 0.7.2, so there is nothing to add natively:
+- Android: the AAR `fr.hopcast:sdk-hopcast-android:0.7.2` is resolved from the
   public static Maven repository
   `https://raw.githubusercontent.com/Hopcast/hopcast-sdk-android/main/maven`,
   which the plugin's Gradle script injects into every project (restricted to
@@ -180,12 +192,12 @@ The plugin brings both native SDKs 0.6.0, so there is nothing to add natively:
   (Plugin ≤ 0.4.1 embedded the AAR instead; a network-restricted CI must now
   allow that URL.) `HOPCAST_MAVEN_LOCAL=1` / `hopcastMavenLocal=true` is for
   Hopcast's RC testing only: never use it for a release build.
-- iOS: the public `HopcastKit.xcframework` 0.6.0 (module `HopcastKit`) is
+- iOS: the public `HopcastKit.xcframework` 0.7.2 (module `HopcastKit`) is
   vendored by the plugin's podspec. Do **not** add the `hopcast-sdk-ios` Swift
   package to the Runner. (Plugin ≤ 0.4.1 vendored `HopcastSDKKit`.)
 
-Plugin 0.6.0 wraps the native SDKs 0.6.0 (0.4.1 wrapped iOS 0.4.1 and Android
-0.5.2). Drop any manual `netty-codec-http` dependency or Hopcast-specific R8
+Plugin 0.7.2 wraps the native SDKs 0.7.2 (0.6.0 wrapped the native 0.6.0;
+0.4.1 wrapped iOS 0.4.1 and Android 0.5.2). It has no Watch Together API. Drop any manual `netty-codec-http` dependency or Hopcast-specific R8
 rule left from plugin 0.4.0.
 
 The host app still needs the Gradle settings (desugaring, packaging excludes)

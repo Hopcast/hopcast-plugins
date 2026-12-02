@@ -1,8 +1,11 @@
 // Reference integration of hopcast_flutter — offline, online and hybrid.
-// Written against the 0.4.1 Dart API (analyzer-clean on 0.4.1), which 0.6.0
-// keeps. With 0.6.0, `sendFiles` and `HopcastTransferOutcome.reason` are
-// deprecated (analyzer infos): prefer `trySendFiles` + `errorReason`. For 0.6.0
-// also apply platforms/flutter.md: buildOrThrow() (or integrationError()) with an
+// Written against the 0.4.1 Dart API (analyzer-clean on 0.4.1), which 0.6.0 and
+// 0.7.2 keep (0.7.2 wraps the native SDKs 0.7.2; no Watch Together in Flutter).
+// Since 0.6.0, `sendFiles` and `HopcastTransferOutcome.reason` are deprecated
+// (analyzer infos): prefer `trySendFiles` + `errorReason`. Since 0.7.2,
+// `trySendFiles` links a discovered peer by itself on both platforms (no invite
+// first); a peer not linked within 25 s fails with `connectionTimeout`. Also
+// apply platforms/flutter.md: buildOrThrow() (or integrationError()) with an
 // error screen, missingPermissions()/requestPermissions(), tooLargeForBluetooth
 // as refusal and failure, optional outgoingPendingPayloads, peer.label, Android
 // minSdk 26 + connectedDevice service. Never pass offlineTransport.

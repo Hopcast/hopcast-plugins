@@ -1,11 +1,12 @@
 // Reference integration of HopcastKit (native iOS) — all three modes.
-// Written against the 0.4.1 API, which 0.6.0 keeps unchanged (compile-checked on
-// 0.4.1). For 0.6.0 also apply platforms/ios.md: the four Info.plist items,
-// buildOrThrow() (or check HopcastSDK.integrationError) + listeners in
-// application(_:didFinishLaunchingWithOptions:) on every launch, trySendFiles
-// with tooLargeForBluetooth handled as refusal and failure (@unknown default),
-// optional onOutgoingPendingPayload, peerInfo(...)?.alias ?? displayName.
-// Never call setOfflineTransport.
+// Compile-checked against the HopcastKit 0.7.2 release binary. Sends use
+// trySendFiles straight to a discovered neighbour: since 0.7.2 the SDK opens the
+// link itself (no inviteNeighbors first); a recipient it cannot link within 25 s
+// fails with transferFailed(.connectionTimeout). Also apply platforms/ios.md: the
+// four Info.plist items, buildOrThrow() (or check HopcastSDK.integrationError) +
+// listeners in application(_:didFinishLaunchingWithOptions:) on every launch, the
+// kill switch (SdkDisabledListener before build), optional onOutgoingPendingPayload,
+// peerInfo(...)?.alias ?? displayName. Never call setOfflineTransport.
 //
 // Copy into the host app and adapt the marked spots. One class owns the SDK:
 // provisioning, build, listeners, offline (manual) flow and online inventory.
@@ -47,9 +48,6 @@ final class HopcastManager: ObservableObject {
 
     /// Content ids this device holds (online/hybrid). Re-declared on every cloud (re)connect.
     private(set) var inventory: Set<String> = []
-
-    /// Files queued until the recipient is connected (offline flow).
-    private var pendingSends: [String: [URL]] = [:]
 
     init(mode: Mode, cacheDirectory: URL) {
         self.mode = mode
@@ -106,6 +104,7 @@ final class HopcastManager: ObservableObject {
         case .offlineOnly: HopcastSDK.enableOfflineMode()
         case .onlineOnly:  HopcastSDK.enableOnlineMode()
         case .hybrid:      HopcastSDK.enableOfflineMode(); HopcastSDK.enableOnlineMode()
+        @unknown default:  HopcastSDK.enableOfflineMode()
         }
         isReady = true
     }
@@ -115,16 +114,38 @@ final class HopcastManager: ObservableObject {
     func setOfflineEnabled(_ on: Bool) { on ? HopcastSDK.enableOfflineMode() : HopcastSDK.disableOfflineMode() }
     func setOnlineEnabled(_ on: Bool) { on ? HopcastSDK.enableOnlineMode() : HopcastSDK.disableOnlineMode() }
 
-    // MARK: Offline flow — connect, then send
+    // MARK: Offline flow — send
 
-    /// Sends `files` to `peer`: connects first if needed; files go out once connected.
-    func send(_ files: [URL], to peer: Neighbor) {
-        if connected.contains(peer.endpointId) {
-            HopcastSDK.sendFiles(endpointIds: [peer.endpointId], files: files)
-        } else {
-            pendingSends[peer.endpointId, default: []] += files
-            HopcastSDK.inviteNeighbors(endpointIds: [peer.endpointId])
+    /// Sends `files` to `peer`, taken from the latest discovery snapshot. No invite first:
+    /// since 0.7.2 the SDK links a discovered peer itself and the transfer starts once linked
+    /// (≤ 25 s, else `transferFailed(.connectionTimeout)`). Returns the transfer id, or nil.
+    @discardableResult
+    func send(_ files: [URL], to peer: Neighbor) -> String? {
+        switch HopcastSDK.trySendFiles(endpointIds: [peer.endpointId], files: files) {
+        case .started(let transferId):
+            return transferId                          // outcome via onTransferEvent
+        case .refused(let reason):
+            switch reason {
+            case .tooLargeForBluetooth:
+                lastError = "Not sent: too large for Bluetooth"   // ADAPT: compress under peerInfo(...)?.maxFileBytes
+            case .noConnectedRecipient:
+                // Neither connected nor discovered (e.g. out of range): refresh the neighbour list.
+                lastError = "Not sent: \(peer.displayName) is no longer nearby"
+            case .sourceUnreadable, .notReady:
+                lastError = "Not sent: \(reason)"
+            @unknown default:
+                lastError = "Not sent: \(reason)"
+            }
+            return nil
+        @unknown default:
+            return nil
         }
+    }
+
+    /// Optional: open the link ahead of time (e.g. before `sendBytes`, which only reaches
+    /// connected neighbours). Not needed before sending files since 0.7.2.
+    func preconnect(_ peer: Neighbor) {
+        HopcastSDK.inviteNeighbors(endpointIds: [peer.endpointId])
     }
 
     /// ADAPT: incoming connection policy (offline-only mode; auto-accepted otherwise).
@@ -194,12 +215,8 @@ extension HopcastManager: ConnectionListener {
         switch state {
         case .established:
             connected.insert(neighbor.endpointId)
-            if let files = pendingSends.removeValue(forKey: neighbor.endpointId) {
-                HopcastSDK.sendFiles(endpointIds: [neighbor.endpointId], files: files)
-            }
         case .disconnected, .rejected:
             connected.remove(neighbor.endpointId)
-            pendingSends.removeValue(forKey: neighbor.endpointId)
         default:
             break
         }
@@ -232,7 +249,14 @@ extension HopcastManager: TransferListener {
                 onFileReceived?(URL(fileURLWithPath: path), peer)
             }
         case let .transferFailed(_, _, reason, peer):
-            lastError = "Transfer with \(peer.displayName) failed: \(reason)"
+            switch reason {
+            case .connectionTimeout:   // 0.7.2: no link within 25 s. Offer a retry.
+                lastError = "Could not reach \(peer.displayName)"
+            case .invitationRejected:
+                lastError = "\(peer.displayName) declined"
+            default:
+                lastError = "Transfer with \(peer.displayName) failed: \(reason)"
+            }
         default:
             break   // fileProgress, fileFailed…
         }

@@ -1,8 +1,13 @@
 # Android (native) — `sdk-hopcast-android` setup
 
 Supports **offline**, **online** and **hybrid** modes, at parity with iOS.
-Current version: `fr.hopcast:sdk-hopcast-android:0.6.0`. Transports,
-background and limits: `transports.md`.
+Current version: `fr.hopcast:sdk-hopcast-android:0.7.2`, the first public
+0.7.x on Android (previous public: 0.6.0). It keeps every 0.6.0 declaration and
+adds **Watch Together** (opt-in, interoperable with iOS 0.7.x; section below
+and `watch-together.md`), the **kill switch** (key revocation, the 0.6.1
+work) and the **send fix** (a discovered peer is linked by the SDK itself).
+No new manifest entry or permission. Transports, background and limits:
+`transports.md`. From 0.6.0: `migration-0.7.2.md`.
 
 Requirements (checked by `build()`; a gap → no engine, `HopcastSDK.integrationError`
 names each `IntegrationRequirement`, `Builder.buildOrThrow()` throws a
@@ -27,11 +32,13 @@ declare the Hopcast Maven repository in `settings.gradle(.kts)`
 ```kotlin
 // app/build.gradle.kts
 dependencies {
-    implementation("fr.hopcast:sdk-hopcast-android:0.6.0")
+    implementation("fr.hopcast:sdk-hopcast-android:0.7.2")
+    // Watch Together with Media3 / ExoPlayer only (optional):
+    // implementation("fr.hopcast:sdk-hopcast-android-media3:0.7.2")
 }
 ```
 
-Use **0.6.0** (see `distribution.md`). The SDK ships minified, with its own consumer R8 rules.
+Use **0.7.2** (see `distribution.md`). The SDK ships minified, with its own consumer R8 rules.
 Since 0.5.2 those rules are complete for R8 full mode (the AGP 8+ default) and
 the device-to-device protocol uses no reflection, so **the host needs no
 Hopcast rule** (step 2). Do not re-process the AAR. 0.5.1 is affected by known
@@ -85,7 +92,7 @@ android {
 dependencies { coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4' }
 ```
 
-**Minified release builds (R8).** Nothing to add with 0.5.2+. The 0.6.0 AAR
+**Minified release builds (R8).** Nothing to add with 0.5.2+. The 0.7.2 AAR
 also strips every SDK log call: a release app shows no Hopcast logcat output. The AAR's
 consumer rules, applied automatically, cover the SDK's public API, services and
 listeners, the MQTT stack (HiveMQ / Netty / JCTools, which resolve members by
@@ -145,7 +152,7 @@ fun ensurePermissionsThenStart() {
 | 29–32 | `ACCESS_FINE_LOCATION` (+ `ACCESS_COARSE_LOCATION` on 31–32), for BLE scan and Wi-Fi Direct | "Location" |
 | 26–28 | `ACCESS_COARSE_LOCATION` (+ install-time `BLUETOOTH`, `BLUETOOTH_ADMIN` up to 30) | "Location" |
 
-The merged SDK manifest (0.6.0) declares Bluetooth, Wi-Fi, location (≤ API 32),
+The merged SDK manifest (0.6.0, unchanged in 0.7.2) declares Bluetooth, Wi-Fi, location (≤ API 32),
 `NEARBY_WIFI_DEVICES`, `CHANGE_NETWORK_STATE`, `FOREGROUND_SERVICE`,
 `FOREGROUND_SERVICE_CONNECTED_DEVICE`, `POST_NOTIFICATIONS` and optional
 `uses-feature` entries (`bluetooth_le`, `wifi.direct`, `wifi.aware`, all
@@ -182,7 +189,7 @@ Order on Android: **`buildOrThrow()` → `getMissingPermissions()` requested →
 `provision` → listeners → foreground service → `enable…Mode()` /
 `startSharing()`**.
 
-**Build (0.6.0).** There is no transport to choose: Bluetooth LE for
+**Build (0.6.0+).** There is no transport to choose: Bluetooth LE for
 discovery, messages and small files, Wi-Fi Direct / Aware for large files
 between Android phones, switched automatically. Do not call
 `setOfflineTransport` (deprecated; `NEARBY` only during a mixed rollout with
@@ -213,7 +220,8 @@ HopcastSDK.setPendingPayloadListener(object : PendingPayloadListener {
 }, "app")
 ```
 
-**Typed send (0.6.0).** Prefer `trySendFiles`:
+**Typed send (0.6.0; 0.7.2 contract).** Prefer `trySendFiles`, straight to a
+discovered `endpointId` (no `inviteNeighbors` first):
 
 ```kotlin
 fun send(file: File, peer: Neighbor) {
@@ -225,13 +233,40 @@ fun send(file: File, peer: Neighbor) {
                 val cap = HopcastSDK.peerInfo(peer.endpointId)?.maxFileBytes ?: 262_144L
                 // the app decides: recompress under `cap`, send a thumbnail, or tell the user
             }
+            // 0.7.2: only when no id is connected or known (peer gone): refresh the list
+            SendRefusalReason.NO_CONNECTED_RECIPIENT,
             SendRefusalReason.NOT_READY,
-            SendRefusalReason.SOURCE_UNREADABLE,
-            SendRefusalReason.NO_CONNECTED_RECIPIENT -> Log.w(TAG, "not sent: ${r.reason}")
+            SendRefusalReason.SOURCE_UNREADABLE -> Log.w(TAG, "not sent: ${r.reason}")
+            else -> Log.w(TAG, "not sent: ${r.reason}")
         }
     }
 }
 ```
+
+**Sending to a discovered neighbour (0.7.2).** The ids from
+`DeviceDiscoveryListener` are *discovered* neighbours. Up to 0.6.0 a send to one
+that was not connected was refused with `NO_CONNECTED_RECIPIENT` (after a
+`disconnectAfterTransfer` or an app restart the next send failed). In 0.7.2:
+
+| Recipient | Result |
+|---|---|
+| Connected | Unchanged. |
+| Known (discovered, or connected earlier, even if out of range now) but not connected | The SDK invites it itself; `Started(transferId)`; the transfer starts once linked. No link within **25 s**, or connection refused → `TRANSFER_FAILED` + `TransferFailed(CONNECTION_TIMEOUT)` for that recipient. |
+| Neither connected nor known (or sharing off) | `Refused(NO_CONNECTED_RECIPIENT)`, only when **none** of the ids is connected or known. |
+
+- Handle `CONNECTION_TIMEOUT` per recipient ("could not reach", offer a
+  retry). `Started` no longer means "the peer is connected". Remove any
+  "invite, then retry" path built on `NO_CONNECTED_RECIPIENT`.
+- Mixed send (connected + not-yet-linked): one transfer that leaves when
+  everyone is linked, or at 25 s: connected recipients may wait up to 25 s.
+  Send in separate calls if that matters.
+- `TOO_LARGE_FOR_BLUETOOTH` for a not-yet-linked peer is refused up front only
+  when the SDK already knows its limits; otherwise it is decided once linked.
+- `inviteNeighbors` is optional (pre-connect so the send starts at once).
+  Legacy `sendFiles` follows the same rules. The deprecated `NEARBY`
+  transport is unchanged. Unlike iOS (lost peer refused at once), a lost but
+  remembered peer waits the 25 s, then fails.
+- Sender-side change: a 0.6.0 sender keeps the old behaviour.
 
 Handle `TOO_LARGE_FOR_BLUETOOTH` with an explicit message on **both** paths:
 the refusal above, and `TransferEvent.TransferFailed(reason = TOO_LARGE_FOR_BLUETOOTH)`
@@ -333,9 +368,12 @@ HopcastSDK.Builder(deviceId: String, activity: Activity, lifecycleOwner: Lifecyc
   .setOnlineConfig(OnlineConfig)                  // REQUIRED for ONLINE_ONLY/HYBRID — OnlineConfig() or OnlineConfig(isSecondaryFcm = true)
   .setOfflineTransport(OfflineTransport)          // DEPRECATED: migration escape hatch only (NEARBY)
   .setBluetoothMaxFileBytes(Long)                 // 0.6.0; default 262_144, clamped 0…2_097_152
+  .setWatchTogetherEnabled(Boolean)               // 0.7.2; default false (opt-in, watch-together.md)
   .build()                                        // requirement missing → no engine + integrationError
   .buildOrThrow()                                 // 0.6.0; throws HopcastIntegrationException
 val integrationError: HopcastIntegrationException?   // 0.6.0; null = integration complete
+val isDisabled: Boolean                            // 0.7.2; true once the SDK key was revoked (kill switch)
+fun setSdkDisabledListener(l: SdkDisabledListener?)   // 0.7.2; register BEFORE build()
 fun getRequiredPermissions(): List<String>
 fun getMissingPermissions(): List<String>         // 0.6.0; runtime permissions still to request
 fun isWifiEnabled(): Boolean
@@ -363,7 +401,7 @@ fun enableOnlineMode();  fun disableOnlineMode()
 **Offline (manual) flow**
 ```kotlin
 fun startSharing(listener: DeviceDiscoveryListener? = null); fun stopSharing()
-fun inviteNeighbors(endpointIds: List<String>)
+fun inviteNeighbors(endpointIds: List<String>)      // optional since 0.7.2 (pre-connect)
 fun acceptInvitation(endpointId: String); fun rejectInvitation(endpointId: String)
 fun disconnect(endpointId: String)
 fun sendFiles(endpointIds: List<String>, files: List<File>, metadata: ByteArray? = null): String?
@@ -497,24 +535,65 @@ enum class HandoffStatus { SUCCESS, FAILURE }          // fr.hopcast.sdk.enums
 enum class TransferDirection { UPLOAD, DOWNLOAD }      // fr.hopcast.sdk.enums
 sealed class HopcastIdentityException : Exception {   // fr.hopcast.sdk
     class NotProvisioned; class InvalidResponse; class Server(val statusCode: Int)
+    class SdkDisabled                                  // 0.7.2: provision with the revoked key
+}
+enum class SdkDisabledReason { SDK_KEY_REVOKED }       // fr.hopcast.sdk.enums, 0.7.2
+fun interface SdkDisabledListener { fun onSdkDisabled(reason: SdkDisabledReason) }   // fr.hopcast.sdk.listeners
+```
+
+## Key revocation (kill switch, 0.7.2)
+
+When the partner revokes the SDK key in the console, the SDK shuts itself down
+for good on the enrolled phones (on `403 {"error":"sdk key revoked"}` at a token
+refresh): no network, no device-to-device, credentials purged, local reporting
+queue kept, every API a silent no-op (`trySendFiles` → `Refused(NOT_READY)`,
+`sendFiles` / `declareNeed` → `null`). It never throws to the app. A build that
+ships a **new** key revives it through `provision`.
+
+```kotlin
+// BEFORE build(): told once, on the main thread.
+HopcastSDK.setSdkDisabledListener { reason ->     // SdkDisabledReason.SDK_KEY_REVOKED
+    hideSharingUi()
+}
+HopcastSDK.Builder(displayName, applicationContext, null, File(filesDir, "hopcast")).buildOrThrow()
+
+// A process that starts already disabled is not notified again:
+if (HopcastSDK.isDisabled) hideSharingUi()
+
+// Every launch, with the key of the current build: no network when already
+// provisioned or disabled for this key; a new key revives the SDK.
+if (!HopcastSDK.isProvisioned) {
+    HopcastSDK.provision(BuildConfig.HOPCAST_SDK_KEY, userId) { result ->
+        // failure HopcastIdentityException.SdkDisabled = same revoked key: hide, do not retry
+    }
 }
 ```
 
-## Not in Android 0.6.0
+- Same key → refused locally, no network call. Do not loop on `provision`.
+- Detection is not instant (no polling): within about 24 h for a phone that
+  reaches the network; a phone that never does keeps working offline.
+- A running Watch Together session ends with `Ended(SdkDisabled)`; later
+  Watch Together calls throw `WatchTogetherError.SdkDisabled`.
+- Reference code: `examples/android/HopcastManager.kt` (`onDisabled`).
 
-Android 0.6.0 has neither the **key-revocation kill switch** (iOS 0.6.1+,
-`isDisabled` / `SdkDisabledListener`) nor **Watch Together** (iOS 0.7.0;
-"Watch Together on Android: coming in 0.7.x"). Do not write code for them on
-Android. A revoked key is still refused at `provision`; plan the same
-hide-the-feature UI path for `provision` failures (`troubleshooting.md`).
-Mixed iPhone + Android Watch Together groups: `watch-together.md`.
+## Watch Together (0.7.2, optional)
+
+Synced group playback of one media on nearby phones, interoperable with iOS
+`HopcastKit` 0.7.x. Package `fr.hopcast.sdk.watchtogether`; opt-in with
+`HopcastSDK.Builder.setWatchTogetherEnabled(true)` on every `build()`, SDK
+provisioned, offline mode / sharing started, automatic Bluetooth LE + Wi-Fi
+mode (never `NEARBY`). Call everything on the main thread. Media3 users add
+`fr.hopcast:sdk-hopcast-android-media3:0.7.2` for `Media3PlayerClock`. Full
+guide: `watch-together.md`; reference code:
+`examples/android/WatchTogetherManager.kt`. No new manifest entry; cleartext
+to `127.0.0.1` must stay allowed for the loopback playback URL (default).
 
 ## Android-specific behaviour
 - Received files are written to `cacheDirectory/<transferId>/<fileName>`. Use
   `FileCompleted.localPath` and move the file out.
 - Background operation comes from the `connectedDevice` foreground service
   (pass `lifecycleOwner = null`).
-- Per-recipient outcomes (0.6.0): a rejected invitation ends in
+- Per-recipient outcomes (0.6.0+): a rejected invitation ends in
   `TRANSFER_FAILED` + `TransferFailed(INVITATION_REJECTED)` (0.5.2:
   `TRANSFER_CANCELLED`); a recipient leaving mid-send always gets
   `TRANSFER_FAILED` + `TransferFailed(PEER_DISCONNECTED)`.

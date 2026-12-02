@@ -37,14 +37,15 @@ through a server**: online mode adds a control plane, not a second data path.
   `clearIdentity()` and then `provision(...)` again (all platforms).
 - The backend URL belongs to the SDK. **The app never configures it.**
 
-### Key revocation: the kill switch (iOS 0.6.1+)
+### Key revocation: the kill switch (iOS 0.6.1+, Android 0.7.2)
 The partner can revoke an SDK key in the console. The SDK then shuts down on
 every enrolled phone (radios off, transfers cancelled, credentials deleted),
 every public call becomes a silent no-op and `HopcastSDK.isDisabled` is
 `true`; a **new key** shipped in an app update revives it. The app registers a
 `SdkDisabledListener` before `build()` and hides its sharing UI. Detection can
-take up to about 24 hours. Details: `platforms/ios.md`. Android and Flutter
-0.6.0: not available yet.
+take up to about 24 hours. Details: `platforms/ios.md`,
+`platforms/android.md`. Flutter: the native cores 0.7.2 include it; no Dart
+notification API is documented here (`platforms/flutter.md`).
 
 ### Exchange reporting (automatic)
 Every transfer is recorded on the device and uploaded once connectivity is
@@ -62,7 +63,9 @@ every launch.
 ### `endpointId`: volatile
 A peer's transport id is valid only for the current discovery session.
 **Never persist it.** Resolve it from the latest neighbour snapshot right
-before sending.
+before sending. Since 0.7.2 a discovered id can be sent to directly: the SDK
+links the peer itself (no invite first), within 25 s or the recipient fails
+with `connectionTimeout`.
 
 ### Manual acceptance
 Every incoming offline transfer arrives as an **invitation**. Nothing is received
@@ -77,16 +80,17 @@ not start and `integrationError` / `buildOrThrow` name each item. Runtime
 permissions the user has not granted are a separate state (Android
 `getMissingPermissions`).
 
-### Watch Together (iOS 0.7.0, opt-in)
+### Watch Together (iOS 0.7.x, Android 0.7.2, opt-in)
 Synced group playback: one device **hosts** a media (a local file, or an
 HTTP(S) origin), nearby devices get an invitation, join and watch the same
 media at the same position; any participant controls play, pause, seek and
 rate. Nearby phones share the load, the session survives the leading device
 leaving, credentials stay on the device and rights/DRM are untouched. It is
-off unless `setWatchTogetherEnabled(true)`, needs the provisioned SDK, and is
-iOS-only for now (Android: planned for 0.7.x). Media data moves only over fast
-local links (a Bluetooth-only device gets playback control but no media), and
-mixed iPhone + Android groups need a server reachable by both platforms.
+off unless `setWatchTogetherEnabled(true)`, needs the provisioned SDK, and
+exists natively on iOS and Android (interoperable; not in Flutter). Media data
+moves only over fast local links (a Bluetooth-only device gets playback control
+but no media), and mixed iPhone + Android groups need a server reachable by
+both platforms.
 Details: `watch-together.md`.
 
 ### Transport facts

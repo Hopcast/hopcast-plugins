@@ -1,12 +1,13 @@
 // Reference integration of the Hopcast Android SDK (native) — all three modes.
-// Written against fr.hopcast:sdk-hopcast-android 0.5.2 (compile-checked), whose
-// API 0.6.0 keeps. For 0.6.0 (one automatic Bluetooth LE + Wi-Fi mode, no
-// transport to choose) also apply platforms/android.md: minSdk 26, a declared
-// connectedDevice foreground service, buildOrThrow() (or check
+// Compile-checked against fr.hopcast:sdk-hopcast-android 0.7.2. Sends use
+// trySendFiles straight to a discovered neighbour: since 0.7.2 the SDK opens the
+// link itself (no inviteNeighbors first), and a recipient it cannot link within
+// 25 s fails with TransferFailed(CONNECTION_TIMEOUT). The kill switch (key
+// revocation) is wired before build(). Also apply platforms/android.md: minSdk 26,
+// a declared connectedDevice foreground service, buildOrThrow() (or check
 // HopcastSDK.integrationError), getMissingPermissions() before startSharing,
-// trySendFiles + TOO_LARGE_FOR_BLUETOOTH handled as refusal and failure
-// (`else` branches on SDK enums), optional onOutgoingPendingPayload, and
-// peerInfo(id)?.alias ?: displayName. Never call setOfflineTransport.
+// optional onOutgoingPendingPayload, and peerInfo(id)?.alias ?: displayName.
+// Never call setOfflineTransport. Watch Together: WatchTogetherManager.kt.
 //
 // Copy into the host app (adapt the package) and the marked spots. One class
 // owns the SDK: build, provisioning, listeners, offline (manual) flow and
@@ -29,6 +30,8 @@ import fr.hopcast.sdk.enums.ConnectionState
 import fr.hopcast.sdk.enums.IncomingTransferPolicy
 import fr.hopcast.sdk.enums.InfraType
 import fr.hopcast.sdk.enums.Mode
+import fr.hopcast.sdk.enums.SendRefusalReason
+import fr.hopcast.sdk.enums.TransferErrorReason
 import fr.hopcast.sdk.enums.TransferEvent
 import fr.hopcast.sdk.listeners.ConnectionListener
 import fr.hopcast.sdk.listeners.DeviceDiscoveryListener
@@ -38,6 +41,7 @@ import fr.hopcast.sdk.listeners.TransferListener
 import fr.hopcast.sdk.model.BulkPeerOutcome
 import fr.hopcast.sdk.model.Neighbor
 import fr.hopcast.sdk.model.OnlineConfig
+import fr.hopcast.sdk.model.SendFilesResult
 import fr.hopcast.sdk.model.TransferHandoff
 import fr.hopcast.sdk.model.TransferInvitation
 import java.io.File
@@ -74,7 +78,6 @@ class HopcastManager(
     /** Latest neighbour snapshot — the only valid source of endpointIds (volatile, never persist). */
     @Volatile var neighbors: List<Neighbor> = emptyList(); private set
     private val connected = mutableSetOf<String>()
-    private val pendingSends = mutableMapOf<String, MutableList<File>>()
 
     /** Content ids this device holds (online/hybrid). Re-declared on every cloud (re)connect. */
     private val inventory = mutableSetOf<String>()
@@ -85,6 +88,11 @@ class HopcastManager(
     var onFileReceived: ((File, Neighbor) -> Unit)? = null
     var onProgress: ((transferId: String, fraction: Float) -> Unit)? = null
     var onError: ((String) -> Unit)? = null
+    /** The SDK key was revoked (kill switch): hide every sharing feature. Main thread. */
+    var onDisabled: (() -> Unit)? = null
+
+    /** `true` once the SDK key was revoked: Hopcast is a no-op until a build ships a new key. */
+    val isDisabled: Boolean get() = HopcastSDK.isDisabled
 
     // ---------------------------------------------------------------- startup
 
@@ -95,6 +103,8 @@ class HopcastManager(
      */
     fun start(sdkKey: String, userId: String, deviceName: String, lifecycleOwner: LifecycleOwner?) {
         cacheDirectory.mkdirs()
+        // Kill switch: register BEFORE build(). Told once, on the main thread.
+        HopcastSDK.setSdkDisabledListener { main.post { onDisabled?.invoke() } }
         val builder = HopcastSDK.Builder(deviceName, context.applicationContext, lifecycleOwner, cacheDirectory)
             .setMode(mode)
             .setServiceId(SERVICE_ID)
@@ -109,6 +119,8 @@ class HopcastManager(
             builder.setOnlineConfig(OnlineConfig())   // defaults only — the backend is SDK-owned
         }
         builder.build()                               // singleton; later builds are ignored until release()
+        // A process that starts already disabled is not notified again: check it.
+        if (HopcastSDK.isDisabled) main.post { onDisabled?.invoke() }
 
         HopcastSDK.setDeviceDiscoveryListener(this)
         HopcastSDK.setConnectionListener(this, LISTENER_TAG)
@@ -136,6 +148,8 @@ class HopcastManager(
                 .onFailure { e ->
                     // Keep the app usable; call start(...) again later.
                     val why = when (e) {
+                        // Same (revoked) key: refused locally. Hide the feature, do not retry.
+                        is HopcastIdentityException.SdkDisabled -> "SDK key revoked"
                         is HopcastIdentityException.Server -> "HTTP ${e.statusCode} (check the SDK key)"
                         is HopcastIdentityException -> "unexpected backend response"
                         is IOException -> "no connectivity"
@@ -172,18 +186,35 @@ class HopcastManager(
     // ---------------------------------------------- offline flow: connect, send
 
     /**
-     * Sends [files] to [peer]: connects first if needed; files go out once connected.
-     * Call it again for each new file: the open link is reused. Several files at once?
-     * Pass them in one call — one transfer over one connection.
+     * Sends [files] to [peer], taken from the latest discovery snapshot. No invite first: since
+     * 0.7.2 the SDK links a discovered peer itself and the transfer starts once linked (≤ 25 s,
+     * else TransferFailed(CONNECTION_TIMEOUT), see onTransferEvent). Several files at once? Pass
+     * them in one call: one transfer. Returns the transfer id, or null when refused.
      */
-    fun send(files: List<File>, peer: Neighbor) {
-        if (peer.endpointId in connected || HopcastSDK.connectedPeers.any { it.endpointId == peer.endpointId }) {
-            HopcastSDK.sendFiles(listOf(peer.endpointId), files)
-        } else {
-            pendingSends.getOrPut(peer.endpointId) { mutableListOf() } += files
-            HopcastSDK.inviteNeighbors(listOf(peer.endpointId))
+    fun send(files: List<File>, peer: Neighbor): String? =
+        when (val r = HopcastSDK.trySendFiles(listOf(peer.endpointId), files)) {
+            is SendFilesResult.Started -> r.transferId             // outcome via onTransferEvent
+            is SendFilesResult.Refused -> {
+                val why = when (r.reason) {
+                    // ADAPT: the app decides (recompress under peerInfo(id)?.maxFileBytes, thumbnail…)
+                    SendRefusalReason.TOO_LARGE_FOR_BLUETOOTH -> "too large for Bluetooth"
+                    // Neither connected nor discovered any more: refresh the neighbour list.
+                    SendRefusalReason.NO_CONNECTED_RECIPIENT -> "${peer.displayName} is no longer nearby"
+                    SendRefusalReason.SOURCE_UNREADABLE -> "file unreadable"
+                    SendRefusalReason.NOT_READY -> "sharing is not ready"
+                    else -> r.reason.name
+                }
+                main.post { onError?.invoke("Not sent: $why") }
+                null
+            }
+            else -> null
         }
-    }
+
+    /**
+     * Optional: open the link ahead of time so the next send starts at once. Not needed
+     * before sending since 0.7.2.
+     */
+    fun preconnect(peer: Neighbor) = HopcastSDK.inviteNeighbors(listOf(peer.endpointId))
 
     /**
      * The sharing session with [peer] is over: free the link (a device holds one D2D link
@@ -237,9 +268,9 @@ class HopcastManager(
         HopcastSDK.removeOnlineEventListener(LISTENER_TAG)
         HopcastSDK.removeTransferHandoffListener(LISTENER_TAG)
         HopcastSDK.setDeviceDiscoveryListener(null)
+        HopcastSDK.setSdkDisabledListener(null)
         HopcastSDK.release()
         connected.clear()
-        pendingSends.clear()
     }
 
     // ----------------------------------------------------------- listeners
@@ -256,16 +287,9 @@ class HopcastManager(
 
     override fun onConnectionStateChanged(state: ConnectionState, neighbor: Neighbor) {
         when (state) {
-            ConnectionState.CONNECTION_ESTABLISHED -> {
-                connected += neighbor.endpointId
-                pendingSends.remove(neighbor.endpointId)?.let {
-                    HopcastSDK.sendFiles(listOf(neighbor.endpointId), it)
-                }
-            }
-            ConnectionState.CONNECTION_DISCONNECTED, ConnectionState.CONNECTION_REJECTED -> {
+            ConnectionState.CONNECTION_ESTABLISHED -> connected += neighbor.endpointId
+            ConnectionState.CONNECTION_DISCONNECTED, ConnectionState.CONNECTION_REJECTED ->
                 connected -= neighbor.endpointId
-                pendingSends.remove(neighbor.endpointId)
-            }
             else -> Unit
         }
     }
@@ -289,8 +313,16 @@ class HopcastManager(
                     main.post { onFileReceived?.invoke(File(path), event.peer) }
                 }
             }
-            is TransferEvent.TransferFailed ->
-                main.post { onError?.invoke("Transfer with ${event.peer.displayName} failed: ${event.reason}") }
+            is TransferEvent.TransferFailed -> {
+                val why = when (event.reason) {
+                    // 0.7.2: no link within 25 s (or refused by the peer). Offer a retry.
+                    TransferErrorReason.CONNECTION_TIMEOUT -> "could not reach ${event.peer.displayName}"
+                    TransferErrorReason.TOO_LARGE_FOR_BLUETOOTH -> "too large for Bluetooth"
+                    TransferErrorReason.INVITATION_REJECTED -> "rejected by ${event.peer.displayName}"
+                    else -> "${event.reason}"
+                }
+                main.post { onError?.invoke("Transfer with ${event.peer.displayName} failed: $why") }
+            }
             is TransferEvent.BulkSendFinished -> event.outcomes
                 .filter { it.status == BulkPeerOutcome.Status.FAILED }
                 .forEach { Log.w(TAG, "Send to ${it.peer.displayName} failed: ${it.errorReason}") }

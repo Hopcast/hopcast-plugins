@@ -16,7 +16,8 @@ device without any user interaction. Transfers are always auto-accepted.
   `<getApplicationSupportDirectory()>/hopcast_inbox` (`path_provider`).
 - **Both devices** need online mode enabled, the app in the foreground (unless
   push wake-ups are wired), and to be within D2D range.
-- **0.6.0**: the online logic and API are unchanged. The D2D legs use the
+- **0.6.0 – 0.7.2** (current: iOS, Android and Flutter 0.7.2): the online
+  logic and API are unchanged. The D2D legs use the
   automatic offline engine (Bluetooth LE + peer-to-peer Wi-Fi, `transports.md`).
   A server-instructed iPhone ↔ Android transfer above the Bluetooth cap
   (256 KiB by default) **fails with `tooLargeForBluetooth`**: there is no Wi-Fi

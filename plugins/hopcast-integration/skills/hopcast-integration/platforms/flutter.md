@@ -1,15 +1,18 @@
 # Flutter — `hopcast_flutter` setup
 
-`hopcast_flutter` 0.6.0 supports the **offline, online and hybrid** modes on
+`hopcast_flutter` 0.7.2 supports the **offline, online and hybrid** modes on
 both Android and iOS, through one Dart API, and iPhone ↔ Android over
-Bluetooth LE. Transports, background and limits: `transports.md`.
+Bluetooth LE. It wraps the native SDKs **0.7.2** on both platforms; the Dart
+API is the 0.6.0 one (the "0.6.0" markers below say when a member appeared).
+Watch Together is **not** available in Flutter. Transports, background and
+limits: `transports.md`.
 
 Support matrix:
 
 | | Android | iOS |
 |---|---|---|
 | Min version | **API 26** (Android 8.0; app `minSdk 26`, as in the example) | **iOS 15.0** (plugin podspec and app) |
-| Native core | AAR `fr.hopcast:sdk-hopcast-android:0.6.0`, resolved from the Hopcast Maven repo (injected by the plugin) | `HopcastKit.xcframework` 0.6.0, vendored by the plugin |
+| Native core | AAR `fr.hopcast:sdk-hopcast-android:0.7.2`, resolved from the Hopcast Maven repo (injected by the plugin) | `HopcastKit.xcframework` 0.7.2, vendored by the plugin |
 | Integration requirements (checked by `build()`) | API 26+, merged permissions kept, `connectedDevice` foreground service | `NSBluetoothAlwaysUsageDescription`, `UIBackgroundModes` Bluetooth, `NSLocalNetworkUsageDescription`, `NSBonjourServices` `_<serviceId>._tcp` |
 | Registration | automatic (plugin loader) | automatic (plugin loader) |
 
@@ -28,7 +31,7 @@ dependencies:
   hopcast_flutter:
     git:
       url: https://github.com/Hopcast/hopcast-sdk-flutter
-      ref: 0.6.0
+      ref: 0.7.2
 ```
 
 Then `flutter pub get`. The plugin brings both native SDKs: do **not** add the
@@ -241,6 +244,7 @@ if ((await HopcastFlutter.instance.missingPermissions()).isNotEmpty) {
 // Optional "waiting for Wi-Fi" UI (same-platform peer reachable over Bluetooth only):
 HopcastFlutter.instance.outgoingPendingPayloads.listen((p) { /* mark p.transferId as waiting */ });
 
+// No inviteNeighbors first: a discovered peer is linked by the SDK itself (0.7.2).
 final r = await HopcastFlutter.instance.trySendFiles(
   endpointIds: [peer.neighbor.endpointId],   // resolved fresh from the `peers` stream
   filePaths: [path],
@@ -251,7 +255,8 @@ if (r.refusalReason == HopcastSendRefusalReason.tooLargeForBluetooth) {
 } else if (r.isStarted) {
   // Outcome per recipient: transferEvents `stateChanged` (finished / cancelled /
   // failed) + `transferFailed.errorReason` — handle
-  // HopcastTransferErrorReason.tooLargeForBluetooth there too (after the start).
+  // HopcastTransferErrorReason.tooLargeForBluetooth there too (after the start),
+  // and connectionTimeout (peer not linked within 25 s: "could not reach", retry).
   // Cancel: cancelTransfer(r.transferId!).
 }
 ```
@@ -288,10 +293,10 @@ Everything goes through the singleton `HopcastFlutter.instance`
 | `Future<void> cancelNeed(String needId)` | Online: drop a need. |
 | `Future<void> handleFcmMessage(Map<String, dynamic> data)` / `handleFcmToken(String token)` | Forward FCM data messages and tokens (from `firebase_messaging`). |
 | `Future<bool> isWifiEnabled()` | Always returns `true` on iOS. |
-| `Future<HopcastSendFilesResult> trySendFiles({required List<String> endpointIds, required List<String> filePaths, String? metadata, bool? disconnectAfterTransfer})` | **0.6.0, preferred.** `isStarted` + `transferId`, or `isRefused` + `refusalReason` (`notReady`, `sourceUnreadable`, `noConnectedRecipient`, `tooLargeForBluetooth`, `unknown`). A refusal creates nothing and emits no event. Above the Bluetooth cap: started and waits for Wi-Fi when the peer `canUpgradeToWifi` (`outgoingPendingPayloads`), refused `tooLargeForBluetooth` otherwise. Not-yet-connected recipients are invited first (bounded wait). |
+| `Future<HopcastSendFilesResult> trySendFiles({required List<String> endpointIds, required List<String> filePaths, String? metadata, bool? disconnectAfterTransfer})` | **0.6.0, preferred.** `isStarted` + `transferId`, or `isRefused` + `refusalReason` (`notReady`, `sourceUnreadable`, `noConnectedRecipient`, `tooLargeForBluetooth`, `unknown`). A refusal creates nothing and emits no event. Above the Bluetooth cap: started and waits for Wi-Fi when the peer `canUpgradeToWifi` (`outgoingPendingPayloads`), refused `tooLargeForBluetooth` otherwise. **0.7.2: a discovered, not-yet-connected recipient is linked by the SDK itself on both platforms** (no `inviteNeighbors` first): `isStarted`, the transfer starts once linked, or that recipient fails with `connectionTimeout` after 25 s. `noConnectedRecipient` only when no id is connected or known. |
 | `Future<String?> sendFiles({required List<String> endpointIds, required List<String> filePaths, String? metadata})` | **Deprecated in 0.6.0.** Returns a bulk id; too large for Bluetooth → id + `transferFailed(tooLargeForBluetooth)` + `failed` per recipient. Still emits `bulkStarted` / `bulkFinished`. |
 | `Future<void> cancelTransfer(String transferId)` | 0.6.0. Any state, all recipients, either side; then only `stateChanged(cancelled)` per recipient. Accepts a legacy bulk id. |
-| `Future<HopcastPeerInfo?> peerInfo(String endpointId)` / `Future<List<HopcastNeighbor>> connectedPeers()` / `Future<void> inviteNeighbors(List<String> endpointIds)` | 0.6.0. Capabilities now, established links, explicit connection request. |
+| `Future<HopcastPeerInfo?> peerInfo(String endpointId)` / `Future<List<HopcastNeighbor>> connectedPeers()` / `Future<void> inviteNeighbors(List<String> endpointIds)` | 0.6.0. Capabilities now, established links, explicit connection request (optional since 0.7.2: only to pre-connect, e.g. before `sendBytes`). |
 | `Future<bool> sendBytes({required List<String> endpointIds, required Uint8List bytes})` | 0.6.0. ≤ 24 000 bytes (`kHopcastMaxAppBytes`) to connected peers; received on `appBytes`. |
 | `Future<HopcastOfflineTransport?> offlineTransport()` | 0.6.0. Read-only diagnostics (`bluetoothAndWifi` = automatic mode). |
 | `Future<void> acceptTransfer(String transferId)` / `rejectTransfer(String transferId)` | Answer an `invitation` event. |
@@ -323,7 +328,7 @@ Errors: `HopcastIdentityException` (extends `PlatformException`) with
 Integration types: `HopcastIntegrationException` (`missing`, `message`),
 `HopcastIntegrationRequirement`, `HopcastIntegrationRequirementKind`.
 `HopcastOfflineTransport` is only used by the deprecated `offlineTransport:`
-option and the diagnostics getter. Constants: `kHopcastFlutterVersion` (`'0.6.0'`),
+option and the diagnostics getter. Constants: `kHopcastFlutterVersion` (the plugin version),
 `kHopcastDefaultBluetoothMaxFileBytes` (262144),
 `kHopcastMaxBluetoothMaxFileBytes` (2097152), `kHopcastMaxAppBytes` (24000).
 
@@ -359,7 +364,8 @@ Failure reasons: use the typed `errorReason` (`HopcastTransferErrorReason`:
 `peerDisconnected`, `invitationRejected`, `sourceUnreadable`, `storageFailure`,
 `payloadFailure`, `cancelled`, `connectionTimeout`, `tooLargeForBluetooth`,
 `stalled`, `backendError`,
-`controlChannelError`, `unknown`). The deprecated `reason` / `status` strings
+`controlChannelError`, `unknown`). Since 0.7.2, `connectionTimeout` also means
+"recipient not linked within 25 s" after a `trySendFiles` to a discovered peer. The deprecated `reason` / `status` strings
 hold opaque native enum names (`PEERDISCONNECTED`…): never match them
 exhaustively. A rejected invitation now reads `stateChanged(failed)` +
 `invitationRejected` (0.4.x: cancelled).
@@ -370,14 +376,18 @@ platform-specific in the native SDK. Track your own sends through `transferEvent
 `trySendFiles` / `sendFiles` returned. Never reach native APIs through a custom
 platform channel.
 
-## Not in `hopcast_flutter` 0.6.0
+## Not in `hopcast_flutter` 0.7.2
 
-The Dart API has neither the **key-revocation kill switch** (native iOS 0.6.1+:
-`isDisabled`, `SdkDisabledListener`) nor **Watch Together** (native iOS 0.7.0;
-Android and Flutter: coming in 0.7.x). Do not call native iOS APIs through a
-custom platform channel to get them, and do not invent Dart equivalents. A
-revoked key is still refused by `provision`: handle a `provision` failure by
-hiding the sharing UI. Native iOS apps: `platforms/ios.md`, `watch-together.md`.
+- **Watch Together** is native only (iOS `HopcastKit` 0.7.x, Android
+  `sdk-hopcast-android` 0.7.2). There is no Dart API for it. Do not call the
+  native APIs through a custom platform channel, and do not invent Dart
+  equivalents. If the app needs it, it has to be a native iOS / Android
+  feature: `watch-together.md`.
+- **Kill switch.** The native cores 0.7.2 include it: a revoked key makes the
+  SDK inert and `provision` fails. This skill documents no Dart API for the
+  notification: do not invent one. If the `CHANGELOG.md` of the pinned
+  `hopcast_flutter` tag lists one, use it as written there. Otherwise, handle a
+  `provision` failure by hiding the sharing UI.
 
 ## Mobile hotspot (Android)
 

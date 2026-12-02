@@ -8,7 +8,11 @@ requirements and behaviour changes** must be handled. Background:
 `transports.md`. These checklists were validated on partner apps (Jellyfin
 Swiftfin / jellyfin-android, HopChat, AfreekaPlay).
 
-0.6.0 is published (2026-11-04): migrate to `0.6.0` on every platform of the app.
+0.6.0 is published (2026-11-04); the current release is **0.7.2**. Apply this
+checklist for the 0.6.0 changes, but pin **0.7.2** directly (iOS `exact:
+"0.7.2"`, Android `0.7.2`, Flutter `ref: 0.7.2`, `distribution.md`) wherever
+it says `0.6.0`, then apply `migration-0.7.2.md` (sends link discovered peers
+by themselves, Android Watch Together and kill switch).
 
 ## What changed for every platform
 
