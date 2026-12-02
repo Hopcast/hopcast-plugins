@@ -16,10 +16,10 @@ extra dependencies. Then check **`integrationError`** (Flutter
 Hopcast for the diagnostic build; never ship it.
 
 ## Nothing happens / no device discovered
-0a. **Key revoked (kill switch: iOS 0.6.1+, Android 0.7.2).**
-   `HopcastSDK.isDisabled` is `true`: every call is a silent no-op, `provision`
-   fails with `HopcastIdentityError.sdkDisabled` (Android
-   `HopcastIdentityException.SdkDisabled`). See the section below.
+0a. **Key revoked (kill switch: iOS 0.6.1+, Android 0.7.2, Flutter 0.7.2).**
+   `HopcastSDK.isDisabled` (Flutter `isDisabled()`) is `true`: every call is a
+   silent no-op, `provision` fails with `HopcastIdentityError.sdkDisabled`
+   (Android `HopcastIdentityException.SdkDisabled`). See the section below.
 0. **Integration requirement missing.** `HopcastSDK.integrationError` (Flutter
    `integrationError()`) is set: the engine did not start. Its `missing` list
    names each item (iOS Info.plist keys / background modes / Bonjour service;
@@ -71,10 +71,12 @@ intentional, not a bug, and there is no workaround.
   (detection takes about 24 hours after the revocation, not instant).
 - Other 403 refusals (suspended workspace, one revoked device) are not the
   kill switch and just retry.
-- Android 0.6.0 has no kill switch: upgrade to 0.7.2. Flutter: the native
-  cores 0.7.2 have it, but this skill documents no Dart notification API
-  (`platforms/flutter.md`); a revoked key shows up as a rejected `provision`
-  and an inert SDK.
+- Android 0.6.0 has no kill switch: upgrade to 0.7.2. Flutter (0.7.2): listen
+  to `HopcastFlutter.instance.sdkDisabled` (a `Stream<HopcastSdkDisabledReason>`,
+  emits once), read `await isDisabled()` at launch (nothing is emitted when the
+  app starts already disabled), and expect `provision` to throw
+  `HopcastIdentityException` with `error == HopcastIdentityError.sdkDisabled`
+  (`platforms/flutter.md`).
 
 ## Watch Together does not start or not in sync (iOS 0.7.x, Android 0.7.2)
 Swift names below; Android uses the same names in Kotlin style
@@ -168,6 +170,18 @@ still in range, its app running, Bluetooth on, and that it answers
 connected recipients wait for this deadline too: send to them in a separate
 call if that matters. `connectionTimeout` still also means "a `pending` never
 got its Wi-Fi channel" (section below).
+
+## Large file failed with `tooLargeForBluetooth` when the recipient accepted late (Android, fixed in 0.7.2)
+On the Bluetooth LE transports (Android sender, any recipient needing Wi-Fi),
+a recipient that took more than 30 s to accept made the send fail: the Wi-Fi
+channel was torn down as idle while the invitation was pending, and the sender
+got a misleading `TOO_LARGE_FOR_BLUETOOTH` (the recipient `PAYLOAD_FAILURE`
+about 10 s later). Present since 0.6.0. Fix: upgrade to 0.7.2 (no API change).
+Both sides keep the fast link while the decision is pending (up to 5 min;
+released on accept, reject, cancel or failure); if it is gone at acceptance the
+sender re-upgrades to Wi-Fi and fails only if that does not succeed within 45 s
+(`CONNECTION_TIMEOUT`). On 0.6.x, ask the recipient to accept quickly. If it
+still fails on 0.7.2, the recipient's Wi-Fi is off or unusable (next section).
 
 ## A started send fails with `tooLargeForBluetooth`
 Discovered after the start: the recipient's Wi-Fi is off, Wi-Fi was lost before

@@ -46,7 +46,10 @@ position), that is a separate native feature on iOS and Android
 (interoperable): read `watch-together.md` and use
 `examples/ios/WatchTogetherManager.swift` or
 `examples/android/WatchTogetherManager.kt`. It needs the base integration
-too. Flutter has no Watch Together API: say so, do not invent one.
+too. Flutter has no Watch Together API: say so, do not invent one. (The kill
+switch, unlike Watch Together, does have a Dart API since 0.7.2:
+`sdkDisabled`, `isDisabled()`, `HopcastIdentityError.sdkDisabled`; see
+`platforms/flutter.md`.)
 
 ## Step 1 — Detect the platform
 
@@ -220,8 +223,9 @@ Go through this checklist and tell the developer the result:
 - [ ] Android native: the Hopcast Maven repository is declared in
       `settings.gradle(.kts)` (or `allprojects`). Flutter: the plugin injects
       it; declare it yourself only under `FAIL_ON_PROJECT_REPOS`.
-- [ ] iOS and Android: a revoked key is handled (kill switch): a
-      `SdkDisabledListener` is registered **before** `build()`,
+- [ ] A revoked key is handled (kill switch): a `SdkDisabledListener` is
+      registered **before** `build()` (Flutter 0.7.2: `sdkDisabled` is
+      listened to and `await isDisabled()` is checked after `build()`),
       `HopcastSDK.isDisabled` is checked at launch, and the sharing UI is
       hidden when disabled (no crash, no retry loop). `provision` runs at
       every launch with the key of the current build, so a new key revives

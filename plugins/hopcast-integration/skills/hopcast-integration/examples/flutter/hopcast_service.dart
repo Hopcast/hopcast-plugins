@@ -1,6 +1,7 @@
 // Reference integration of hopcast_flutter — offline, online and hybrid.
 // Written against the 0.4.1 Dart API (analyzer-clean on 0.4.1), which 0.6.0 and
 // 0.7.2 keep (0.7.2 wraps the native SDKs 0.7.2; no Watch Together in Flutter).
+// Since 0.7.2: kill switch via `sdkDisabled` / `isDisabled()` (see start()).
 // Since 0.6.0, `sendFiles` and `HopcastTransferOutcome.reason` are deprecated
 // (analyzer infos): prefer `trySendFiles` + `errorReason`. Since 0.7.2,
 // `trySendFiles` links a discovered peer by itself on both platforms (no invite
@@ -45,6 +46,11 @@ enum HopcastStartResult {
   /// Enrollment failed (offline or rejected key). The SDK stays inert; call
   /// [HopcastService.start] again later (next launch / connectivity regained).
   notProvisioned,
+
+  /// Kill switch (0.7.2): the SDK key this build embeds was revoked. Hopcast is
+  /// a silent no-op: hide the sharing UI, do not retry. A build shipping a new
+  /// key brings it back (see [HopcastService.sdkDisabled]).
+  disabled,
 }
 
 class HopcastService {
@@ -84,6 +90,7 @@ class HopcastService {
   StreamSubscription<HopcastTransferEvent>? _eventsSub;
   StreamSubscription<HopcastOnlineEvent>? _onlineSub;
   StreamSubscription<HopcastTransferHandoff>? _handoffsSub;
+  StreamSubscription<HopcastSdkDisabledReason>? _disabledSub;
 
   /// Latest neighbour snapshot — the only valid source of endpointIds.
   List<HopcastNeighbor> _neighbors = const [];
@@ -97,6 +104,8 @@ class HopcastService {
   final _receivedCtrl = StreamController<String>.broadcast();
   final _eventsCtrl = StreamController<HopcastTransferEvent>.broadcast();
   final _onlineCtrl = StreamController<HopcastOnlineEvent>.broadcast();
+  final _disabledCtrl = StreamController<HopcastSdkDisabledReason>.broadcast();
+  bool _disabled = false;
 
   /// Nearby devices (full snapshot on every change).
   Stream<List<HopcastNeighbor>> get neighbors => _neighborsCtrl.stream;
@@ -111,6 +120,14 @@ class HopcastService {
   /// Online-mode events (cloud ready / disconnected / errors…).
   Stream<HopcastOnlineEvent> get onlineEvents => _onlineCtrl.stream;
   bool get cloudReady => _cloudReady;
+
+  /// Kill switch (0.7.2): emits once when the SDK key is revoked while the app
+  /// runs. ADAPT (5): hide your sharing UI. At a later launch nothing is
+  /// emitted; [start] returns [HopcastStartResult.disabled] instead.
+  Stream<HopcastSdkDisabledReason> get sdkDisabled => _disabledCtrl.stream;
+
+  /// `true` once the SDK key was found revoked (this run or an earlier one).
+  bool get isDisabled => _disabled;
 
   Future<void> _build() => _hopcast.build(
         deviceId: deviceName,
@@ -130,6 +147,13 @@ class HopcastService {
     // 2. Build — idempotent, safe on every launch.
     await _build();
 
+    // Kill switch (0.7.2): subscribe right after build(). A notification that
+    // fired before Dart listened is replayed to the first listener.
+    _disabledSub ??= _hopcast.sdkDisabled.listen((reason) {
+      _disabled = true;
+      _disabledCtrl.add(reason);
+    });
+
     // 3. One-time enrollment. Until it succeeds the SDK is INERT
     //    (every call silently no-ops).
     if (!await _hopcast.isProvisioned()) {
@@ -138,6 +162,12 @@ class HopcastService {
       try {
         await _hopcast.provision(sdkKey: kHopcastSdkKey, userId: userId);
       } on HopcastIdentityException catch (e) {
+        if (e.error == HopcastIdentityError.sdkDisabled) {
+          // Same revoked key, refused locally. Only a build with a new key
+          // brings the SDK back (provision is retried at every launch).
+          _disabled = true;
+          return HopcastStartResult.disabled;
+        }
         // e.error: transport (offline) / server (+ statusCode) / notBuilt…
         debugPrint('Hopcast provision failed: ${e.error} ${e.statusCode ?? ''}');
         return HopcastStartResult.notProvisioned;
@@ -149,6 +179,12 @@ class HopcastService {
         await _hopcast.release();
         await _build();
       }
+    }
+
+    // Disabled at an earlier launch (credentials purged, no notification).
+    if (await _hopcast.isDisabled()) {
+      _disabled = true;
+      return HopcastStartResult.disabled;
     }
 
     // 4. Subscribe BEFORE starting — transfer events are not buffered.
@@ -331,6 +367,8 @@ class HopcastService {
     await _eventsSub?.cancel();
     await _onlineSub?.cancel();
     await _handoffsSub?.cancel();
+    await _disabledSub?.cancel();
+    _disabledSub = null;
     _neighborsSub = null;
     _eventsSub = null;
     _onlineSub = null;
@@ -342,5 +380,6 @@ class HopcastService {
     await _receivedCtrl.close();
     await _eventsCtrl.close();
     await _onlineCtrl.close();
+    await _disabledCtrl.close();
   }
 }

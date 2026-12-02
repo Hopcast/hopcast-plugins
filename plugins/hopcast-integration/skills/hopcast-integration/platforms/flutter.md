@@ -282,6 +282,7 @@ Everything goes through the singleton `HopcastFlutter.instance`
 | `Future<HopcastIntegrationException?> integrationError()` | 0.6.0. Missing requirements found by the last `build`, or `null`. |
 | `Future<void> provision({required String sdkKey, required String userId})` | One-time online enrollment, called after `build`. Idempotent: succeeds without network, ignoring its arguments, while an identity is stored. Throws `HopcastIdentityException` (a `PlatformException`, code `PROVISION_FAILED` or `NOT_BUILT`), or `PlatformException` `BAD_ARGS`. |
 | `Future<bool> isProvisioned()` | `false` means the SDK is **inert** and every D2D call is a silent no-op. |
+| `Future<bool> isDisabled()` | 0.7.2. `true` once the SDK key was revoked (kill switch). Persisted across launches; only a `provision` with a **new** key brings the SDK back. Android: `false` before `build`. |
 | `Future<void> clearIdentity()` | Removes the stored identity. Call it, then `provision(...)` again, to switch user or rotate the key. |
 | `Future<String> deviceUuid()` | Backend device id; `"unknown"` until provisioned. |
 | `Future<HopcastMode> mode()` | The mode the SDK was built with. |
@@ -312,6 +313,7 @@ Everything goes through the singleton `HopcastFlutter.instance`
 | `Stream<HopcastAppBytes> appBytes` | 0.6.0. Small messages: `from`, `bytes`. |
 | `Stream<HopcastPendingPayload> pendingPayloads` | 0.6.0. Receiver: Bluetooth wake ("a large payload waits"), once per transfer id: post a local notification. |
 | `Stream<HopcastOutgoingPendingPayload> outgoingPendingPayloads` | 0.6.0. Sender: "this send waits for Wi-Fi with that recipient": show "waiting". |
+| `Stream<HopcastSdkDisabledReason> sdkDisabled` | 0.7.2, kill switch: emits **once** when the SDK key is revoked (`HopcastSdkDisabledReason.sdkKeyRevoked`, or `unknown`). A notification fired before Dart listens is replayed to the first listener; at a later launch nothing is emitted, read `isDisabled()`. |
 | `Stream<HopcastTransferHandoff> transferHandoffs` | One summary per **orchestrated** (online) transfer: `instructionId`, `status` (`HopcastHandoffStatus.success/failure`), `reason`, `bytesTotal`, `files` (`HopcastHandoffFile { fileId, bytes, direction }`), `isSuccess`. |
 
 Online types: `HopcastMode { offlineOnly, onlineOnly, hybrid }`;
@@ -321,7 +323,8 @@ always use `const HopcastOnlineConfig()` and never set `brokerUrl`;
 
 Errors: `HopcastIdentityException` (extends `PlatformException`) with
 `error` (`HopcastIdentityError.server` + `statusCode`, `invalidResponse`,
-`transport`, `notProvisioned`, `notBuilt`, `unknown`) and `statusCode`.
+`transport`, `notProvisioned`, `notBuilt`, `sdkDisabled` (0.7.2: the SDK key
+was revoked, no network call), `unknown`) and `statusCode`.
 
 `HopcastNeighbor`: `endpointId` (volatile, **never persist it**), `displayName`.
 
@@ -376,6 +379,38 @@ platform-specific in the native SDK. Track your own sends through `transferEvent
 `trySendFiles` / `sendFiles` returned. Never reach native APIs through a custom
 platform channel.
 
+## Key revocation (kill switch, 0.7.2)
+
+When the partner revokes the SDK key, the native SDK shuts down for good and
+every call is a silent no-op. Dart API (on `HopcastFlutter.instance`):
+`Stream<HopcastSdkDisabledReason> sdkDisabled` (emits once;
+`HopcastSdkDisabledReason.sdkKeyRevoked` / `unknown`), `Future<bool>
+isDisabled()`, and `provision` throwing `HopcastIdentityException` with
+`error == HopcastIdentityError.sdkDisabled` for the revoked key (no network
+call). Do not retry; hide the sharing UI. A build with a **new** key revives
+the SDK through `provision`.
+
+```dart
+final hopcast = HopcastFlutter.instance;
+hopcast.sdkDisabled.listen((reason) {
+  // Once, while the app runs. Log it or hide the sharing UI.
+});
+await hopcast.build(deviceId: deviceName /* … */);
+if (await hopcast.isDisabled()) {
+  // Already disabled at this launch: nothing is emitted. Hide the sharing UI.
+}
+try {
+  if (!await hopcast.isProvisioned()) {
+    await hopcast.provision(sdkKey: kHopcastSdkKey, userId: userId);
+  }
+} on HopcastIdentityException catch (e) {
+  if (e.error == HopcastIdentityError.sdkDisabled) { /* same revoked key */ }
+}
+```
+
+Reference code: `examples/flutter/hopcast_service.dart` (`sdkDisabled`,
+`HopcastStartResult.disabled`).
+
 ## Not in `hopcast_flutter` 0.7.2
 
 - **Watch Together** is native only (iOS `HopcastKit` 0.7.x, Android
@@ -383,11 +418,6 @@ platform channel.
   native APIs through a custom platform channel, and do not invent Dart
   equivalents. If the app needs it, it has to be a native iOS / Android
   feature: `watch-together.md`.
-- **Kill switch.** The native cores 0.7.2 include it: a revoked key makes the
-  SDK inert and `provision` fails. This skill documents no Dart API for the
-  notification: do not invent one. If the `CHANGELOG.md` of the pinned
-  `hopcast_flutter` tag lists one, use it as written there. Otherwise, handle a
-  `provision` failure by hiding the sharing UI.
 
 ## Mobile hotspot (Android)
 

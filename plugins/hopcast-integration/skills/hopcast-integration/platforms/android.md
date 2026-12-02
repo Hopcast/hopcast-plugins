@@ -195,7 +195,8 @@ between Android phones, switched automatically. Do not call
 `setOfflineTransport` (deprecated; `NEARBY` only during a mixed rollout with
 0.5.2 phones, `migration-0.6.0.md`). Nearby-only options
 (`setAutoDisconnectAfterTransfer`, `setTransferWatchdog`, auto-sync, bulk-send
-events, telemetry) do nothing in automatic mode.
+events, telemetry) do nothing in automatic mode. There, the link is dropped
+after a send only when that send passes `disconnectAfterTransfer = true`.
 
 ```kotlin
 try {
@@ -267,6 +268,15 @@ that was not connected was refused with `NO_CONNECTED_RECIPIENT` (after a
   transport is unchanged. Unlike iOS (lost peer refused at once), a lost but
   remembered peer waits the 25 s, then fails.
 - Sender-side change: a 0.6.0 sender keeps the old behaviour.
+
+**A recipient may take its time to accept (0.7.2).** On the Bluetooth LE
+transports, a file needing Wi-Fi used to fail (misleading
+`TOO_LARGE_FOR_BLUETOOTH`) when the recipient accepted after more than 30 s;
+present since 0.6.0. Now both sides keep the fast link while the invitation
+awaits the decision (up to 5 min; released on accept / reject / cancel /
+failure). If it is gone at acceptance, the sender re-upgrades to Wi-Fi and
+fails only if that does not succeed within 45 s (`CONNECTION_TIMEOUT`). No API
+change: do not add retry or keep-alive code for it.
 
 Handle `TOO_LARGE_FOR_BLUETOOTH` with an explicit message on **both** paths:
 the refusal above, and `TransferEvent.TransferFailed(reason = TOO_LARGE_FOR_BLUETOOTH)`
@@ -362,7 +372,7 @@ HopcastSDK.Builder(deviceId: String, activity: Activity, lifecycleOwner: Lifecyc
   .setAutoAcceptConnections(Boolean)              // default false; true for online/hybrid
   .setIncomingTransferPolicy(IncomingTransferPolicy) // MANUAL (default) | AUTO_ACCEPT_ALL | AUTO_ACCEPT_TRUSTED
   .setTrustStore(TrustStore)                      // needed by AUTO_ACCEPT_TRUSTED (SharedPrefsTrustStore provided)
-  .setAutoDisconnectAfterTransfer(Boolean)        // NEARBY migration mode only (no effect in automatic mode)
+  .setAutoDisconnectAfterTransfer(Boolean)        // NEARBY migration mode only (no effect in automatic mode: there, a link is dropped after a send only when that send passes disconnectAfterTransfer = true)
   .setTransferWatchdog(stalledTimeoutMs: Long?)   // NEARBY migration mode only
   .setOnWifiStateChangedListener(OnWifiStateChangedListener)
   .setOnlineConfig(OnlineConfig)                  // REQUIRED for ONLINE_ONLY/HYBRID — OnlineConfig() or OnlineConfig(isSecondaryFcm = true)
